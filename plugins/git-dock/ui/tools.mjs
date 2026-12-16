@@ -351,13 +351,13 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     showPush()
   }
 
-  function resumePush(auto = false) {
+  function resumePush(autoPreview = false) {
     const state = getState()
     const pending = pushes.get(draftKey(state))
     if (!pending || locked()) return
     const chosen = pending.ref && state.refs.find(r => r.ref === pending.ref)
     if (pending.ref && !chosen) return rememberPush(state, null)
-    pushDialog(chosen, pending, auto)
+    pushDialog({ chosen, previous: pending, autoPreview })
   }
 
   function floating() {
@@ -369,7 +369,7 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     dialog.classList.add('floating')
   }
 
-  function pushDialog(chosen, previous, auto = false) {
+  function pushDialog({ chosen, previous, autoPreview = false }) {
     const state = getState()
     const source = chosen ? { ref: chosen.ref, oid: chosen.oid } : {}
     const s = chosen ? { ...state, ...chosen.pushDefaults, branch: chosen.name, head: chosen.oid,
@@ -394,7 +394,7 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
       inspect.disabled = $('ok').disabled = true
       floating()
       route.hidden = false
-      preview.textContent = t('可关闭窗口，稍后点击「继续推送」查看结果。')
+      preview.textContent = t('正在检查远端…') + ' ' + t('可关闭窗口，稍后点击「继续推送」查看结果。')
       const promise = cached || run(state, 'pushPreview', { ...source, remote, target: branch }, '正在检查远端…')
       cached = null
       const pending = { ref: source.ref, oid: s.head, remote, target: branch, revision: state.revision, promise, loading: true }
@@ -447,7 +447,7 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     if (s.gone) box.append(note(t('上游引用缺失，请先抓取核对。'), 'caution'))
     box.append(preview, note(t('将推送该分支所有未同步的提交，不包含工作区变更。')))
     reset()
-    if (cached || auto) inspect.click()
+    if (!inspect.disabled && (cached || autoPreview)) inspect.click()
   }
 
   function compareBranch(chosen) {

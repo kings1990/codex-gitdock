@@ -275,8 +275,8 @@ If the fast-forward fails, GitDock attempts recovery when the original branch an
 
 ### Preview a push
 
-1. Click **Push** and choose the remote and destination branch. The pull upstream and push destination are independent. GitDock respects Git push settings, including `branch.<name>.pushRemote`.
-2. Click **Check remote and preview push**. GitDock reads the target ref at the actual push URL. **Commit & Push** starts this check after the local commit.
+1. Click **Push** in the top-right toolbar. If a remote and destination branch are already selected, GitDock automatically checks the actual push URL and lists outgoing commits. **Commit & Push** starts this check after the local commit.
+2. If there’s no default destination or you change it, choose a remote and branch, then click **Check remote and preview push**. The push destination can differ from the pull upstream. GitDock uses Git settings such as `branch.<name>.pushRemote` to select the defaults.
 3. Select the branch on the left for the combined changes, or a commit for just its changes. The file tree on the right supports folder, module, and flat views. Double-click a file or press Enter to see its diff. For the combined diff, **Raw patch** shows the full Git patch (32 MiB limit per command).
 4. Verify the destination and confirm. Selecting a commit only changes the preview. GitDock pushes all outgoing commits on the branch, not uncommitted edits. Canceling keeps the local commit. A first push sets up tracking if there’s no upstream.
 

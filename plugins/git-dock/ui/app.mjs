@@ -1538,7 +1538,7 @@ function runBranchAction(op, branch, dest) {
   if (op === 'compare') return workbench.compareBranch(branch)
   if (op === 'compareWorktree') return workbench.compareWorktree(branch)
   if (op === 'merge') return confirmMerge(branch)
-  if (op === 'push') return workbench.pushDialog(branch)
+  if (op === 'push') return workbench.pushDialog({ chosen: branch })
   if (op === 'update' && branch.name === state.branch) return confirmUpdate()
   if (['renameBranch', 'deleteBranch', 'trackBranch', 'untrackBranch'].includes(op)) {
     return workbench.manageBranch(branch, op)
@@ -1761,7 +1761,7 @@ $('retry').onclick = $('refresh').onclick = () => refresh()
 $('branch').onclick = () => chooseBranch()
 $('newBranch').onclick = () => chooseBranch(true)
 $('fetch').onclick = () => perform('fetch', {}, '正在抓取…')
-$('push').onclick = () => workbench.pushDialog()
+$('push').onclick = () => workbench.pushDialog({ autoPreview: true })
 $('update').onclick = confirmUpdate
 function confirmUpdate() {
   workbench.updateDialog()
