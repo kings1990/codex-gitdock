@@ -44,9 +44,10 @@ jobs:
           TAG: ${{ steps.prepare.outputs.tag }}
           TREE: ${{ steps.prepare.outputs.tree }}
         run: |
+          git --version
           npm run check:version -- "$TAG"
           npm ci --ignore-scripts
-          npm test
+          npm test -- --test-reporter=dot
           npm run test:dom
           npm run dist
           git diff --exit-code

@@ -23,7 +23,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: git --version
       - run: npm run check:version
       - run: npm ci --ignore-scripts
-      - run: npm test
+      - run: npm test -- --test-reporter=dot
       - run: npm run test:dom
+
+  git-compat:
+    name: Git compatibility (Debian 12)
+    runs-on: ubuntu-latest
+    # Bookworm ships Git 2.39, independent of the runner image's Git version.
+    container: node:22-bookworm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git --version
+      - run: npm ci --ignore-scripts
+      - run: npm test -- --test-reporter=dot

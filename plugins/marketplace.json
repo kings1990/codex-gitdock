@@ -1,0 +1,18 @@
+{
+  "name": "dev-codex-git-commit-681eeb0a",
+  "plugins": [
+    {
+      "name": "git-dock",
+      "source": "./git-dock",
+      "version": "0.0.1",
+      "description": "Visual Git workspace for Codex",
+      "displayName": "GitDock",
+      "displayName_i18n": {
+        "zh-CN": "Git 工作台"
+      },
+      "description_i18n": {
+        "zh-CN": "在 Codex 中体验 IDE 原生般的 Git 版本管理。"
+      }
+    }
+  ]
+}

@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GitDock</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <div id="project">
+      <img width="29" height="29" src="/mark.svg" alt="GitDock">
+      <strong id="repo">GitDock</strong>
+      <select id="repository" data-label="切换仓库" hidden></select>
+    </div>
+    <div class="branch-info">
+      <button id="branch" data-hint="切换或创建分支" disabled><i data-icon="branch"></i><span data-i18n="分支"></span><i data-icon="down"></i></button>
+      <small id="branchSync"></small>
+    </div>
+    <nav>
+      <button id="workTab" aria-pressed="true" data-hint="查看工作区变更并提交"><i data-icon="commit"></i><span class="caption" data-i18n="提交"></span><small id="total">0</small></button>
+      <button id="shelfTab" data-hint="查看当前工作树的搁置和回滚备份" aria-pressed="false"><i data-icon="shelf"></i><span class="caption" data-i18n="搁置"></span></button>
+      <button id="stashTab" data-hint="查看仓库共享的 Git Stash" aria-pressed="false"><i data-icon="archive"></i><span class="caption" data-i18n="储藏"></span></button>
+      <button id="logTab" data-hint="查看提交历史、分支与标签" aria-pressed="false"><i data-icon="history"></i><span class="caption" data-i18n="日志"></span></button>
+    </nav>
+    <div class="actions">
+      <button id="refresh" data-hint="刷新工作区"><i data-icon="refresh"></i></button>
+      <span class="divider"></span>
+      <button id="fetch" data-hint="抓取远端引用，不修改工作区" disabled><i data-icon="cloud"></i></button>
+      <button id="update" data-hint="从上游远端更新当前分支" disabled><i data-icon="download"></i></button>
+      <button id="push" data-hint="确认后推送当前分支的所有未同步提交" disabled><i data-icon="upload"></i></button>
+    </div>
+  </header>
+  <div class="banner" id="warning" hidden></div>
+  <div id="followUps" class="row" hidden>
+    <button id="resumePush" hidden></button>
+    <button id="retryUpdate" data-i18n="更新后重新预览" hidden></button>
+    <button id="dismissPush" data-hint="关闭" hidden><i data-icon="close"></i></button>
+  </div>
+  <section id="start" class="scroll" aria-labelledby="startTitle" hidden>
+    <div>
+      <div class="row"><img width="26" height="26" src="/mark.svg" alt=""><strong>GitDock</strong></div>
+      <h2 id="startTitle"></h2>
+      <p id="startHint"></p>
+      <div id="choices"></div>
+      <p id="startError" role="alert" hidden></p>
+      <button id="retry" data-hint="重新读取工作区" class="outline" hidden><i data-icon="refresh"></i></button>
+    </div>
+  </section>
+  <main id="work">
+    <aside>
+      <div class="pane-heading"><strong data-i18n="工作区变更"></strong><span class="grow"></span>
+        <div id="groupingControl">
+          <button id="grouping" data-hint="分组与显示" aria-controls="viewOptions" aria-expanded="false"><i data-icon="tree"></i><i data-icon="down"></i></button>
+          <div id="viewOptions" role="group" aria-labelledby="grouping" hidden>
+            <label><input type="checkbox" id="byDirectory"><span data-i18n="目录"></span></label>
+            <label><input type="checkbox" id="byModule"><span data-i18n="模块"></span></label>
+            <label><input type="checkbox" id="showIgnored"><span data-i18n="已忽略文件"></span></label>
+          </div>
+        </div>
+        <button id="collapse" aria-controls="tree" disabled><i data-icon="collapse"></i></button>
+      </div>
+      <div id="changeTools" class="row">
+        <button id="newList" data-hint="新建变更列表" disabled><i data-icon="listPlus"></i></button>
+        <button id="moveFiles" data-hint="将勾选项移到变更列表" disabled><i data-icon="move"></i></button>
+        <span class="divider"></span>
+        <button id="shelve" data-hint="将勾选项搁置到当前工作树的 Shelf" disabled><i data-icon="shelve"></i></button>
+        <button id="stash" data-hint="将勾选项存入仓库共享的 Git Stash" disabled><i data-icon="stash"></i></button>
+        <span class="divider"></span>
+        <button id="rollback" class="danger" data-hint="先备份到搁置，再将勾选的已跟踪文件还原到 HEAD" disabled><i data-icon="undo"></i></button>
+      </div>
+      <div class="search" id="fileSearch">
+        <i data-icon="search"></i><input id="filter" type="search" data-placeholder="按文件名或路径筛选">
+        <small id="matchCount" hidden></small>
+        <button id="clearFilter" data-hint="清除文件筛选" hidden><i data-icon="close"></i></button>
+      </div>
+      <div class="scroll grow" id="tree"></div>
+      <section id="composer">
+        <div class="row">
+          <button id="toggleComposer" aria-expanded="false" aria-controls="commitFields">
+            <i data-icon="right"></i><strong data-i18n="提交"></strong><small id="draft" data-i18n="草稿" hidden></small>
+            <span id="count"></span>
+          </button>
+          <button id="commitIndex" data-hint="提交暂存版本" disabled><i data-icon="layers"></i><small id="stagedCount" aria-hidden="true" hidden></small></button>
+          <button id="commitOptions" data-hint="最近一次提交" disabled><i data-icon="undo"></i></button>
+        </div>
+        <div id="commitFields" hidden>
+          <div class="commit-editor">
+            <textarea id="message" rows="3" maxlength="10000" spellcheck="false" data-placeholder="描述这次修改…" data-label="提交信息"></textarea>
+            <div class="row" id="composerTools">
+              <button id="amendQuick" data-hint="修订上次提交 · Amend"><i data-icon="edit"></i></button>
+              <button id="recentMessages" data-hint="最近提交信息"><i data-icon="history"></i></button>
+              <label class="hint"><input type="checkbox" id="keepDraft"><span data-i18n="保存草稿"></span></label>
+            </div>
+          </div>
+          <div class="row commit-actions">
+            <label class="hint" data-hint="仅影响普通提交：本次会话内，勾选项全部可见且不是失败重试时跳过二次确认。"><input type="checkbox" id="quick"><span data-i18n="快速提交"></span></label>
+            <button id="commit" data-hint="提交勾选的文件" class="primary" disabled><i data-icon="commitCheck"></i><span class="caption" data-i18n="提交"></span></button>
+            <button id="both" data-hint="直接在本地提交勾选的改动，预览后再确认推送" class="outline" disabled><i data-icon="commitPush"></i><span class="caption" data-i18n="提交并推送"></span></button>
+          </div>
+        </div>
+      </section>
+    </aside>
+    <section class="viewer" id="workDiff"><div class="empty" data-i18n="正在读取工作区…"></div></section>
+  </main>
+  <main id="saved" hidden>
+    <aside>
+      <div class="pane-heading"><strong id="savedTitle"></strong></div>
+      <div class="hint" id="savedHint"></div>
+      <div id="savedList" class="scroll grow"></div>
+    </aside>
+    <section class="viewer" id="savedDiff"></section>
+  </main>
+  <main id="log" hidden>
+    <aside>
+      <div class="pane-heading"><strong data-i18n="分支与标签"></strong><span class="grow"></span><button id="newBranch" data-hint="新建分支"><i data-icon="branchPlus"></i></button></div>
+      <label class="search"><i data-icon="search"></i><input type="search" id="findRef" data-placeholder="查找分支或标签"></label>
+      <div id="refs" class="scroll grow"></div>
+    </aside>
+    <section class="history">
+      <div class="log-tools">
+        <button id="toggleRefs" data-hint="显示或隐藏分支与标签" aria-controls="logSidebar" aria-expanded="true"><i data-icon="columns"></i></button>
+        <label class="search grow"><i data-icon="search"></i><input id="findCommit" type="search" data-placeholder="搜索提交信息、作者或哈希"></label>
+        <select id="author" data-label="作者"><option value="" data-i18n="所有作者"></option></select>
+        <select id="period" data-label="时间"><option value="" data-i18n="全部时间"></option><option value="7"></option><option value="30"></option><option value="90"></option></select>
+        <button id="pickCommit" data-hint="挑选提交 · Cherry-pick" disabled><i data-icon="cherry"></i></button>
+        <div id="logOptions">
+          <button id="columns" aria-controls="columnOptions" aria-expanded="false" data-hint="显示列"><i data-icon="sliders"></i></button>
+          <div id="columnOptions" role="group" aria-labelledby="columns" hidden>
+            <label><input type="checkbox" id="showAuthor" checked><span data-i18n="作者"></span></label>
+            <label><input type="checkbox" id="showTime" checked><span data-i18n="时间"></span></label>
+            <label><input type="checkbox" id="showHash" checked><span data-i18n="提交 ID"></span></label>
+          </div>
+        </div>
+        <button id="hideDetail" data-hint="显示或隐藏提交详情" aria-pressed="true"><i data-icon="panel"></i></button>
+      </div>
+      <div class="row" id="fileLog" hidden>
+        <i data-icon="history"></i><strong data-i18n="文件历史"></strong><span id="logPath" class="grow truncate"></span>
+        <button id="clearFileLog" data-hint="清除文件筛选"><i data-icon="close"></i></button>
+      </div>
+      <div id="picked" class="row" hidden>
+        <span id="pickCount"></span>
+        <button id="compareCommits" data-i18n="比较提交"></button>
+        <button id="pickMany">Cherry-pick</button>
+        <button id="clearPicked" data-hint="取消"><i data-icon="close"></i></button>
+      </div>
+      <div id="historyBody" class="grow">
+        <div class="scroll" id="timeline"></div>
+        <section id="inspect" class="detail-side" hidden>
+          <div class="row review-bar">
+            <strong id="historyCount" class="grow truncate" aria-live="polite"></strong>
+            <button id="historyPreview" data-hint="查看差异" aria-controls="historyDiff" aria-pressed="false"><i data-icon="panel"></i></button>
+            <select id="historyGrouping" data-label="分组与显示">
+              <option value="module" data-i18n="模块"></option>
+              <option value="directory" data-i18n="目录"></option>
+              <option value="flat" data-i18n="平铺"></option>
+            </select>
+            <button id="historyFold" aria-controls="historyFiles" data-hint="折叠全部目录"><i data-icon="collapse"></i></button>
+          </div>
+          <div class="review-tree scroll grow" id="historyFiles"></div>
+          <div class="meta scroll" id="meta"></div>
+        </section>
+        <div id="detailResize" role="separator" tabindex="0" aria-orientation="horizontal" aria-controls="historyDiff inspect" data-hint="拖动或用上下方向键调整详情高度，双击恢复默认"></div>
+        <section class="viewer" id="historyDiff" hidden></section>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <button id="trees" data-hint="管理工作树" disabled><i data-icon="tree"></i></button>
+    <button id="activity" data-hint="任务与 Git 命令" disabled><i data-icon="lines"></i></button>
+    <span id="phase" class="truncate"></span><button id="stopJob" data-hint="取消" hidden><i data-icon="close"></i></button>
+    <span class="led"></span><span id="status" role="status">GitDock</span><span id="elapsed" hidden></span>
+    <span class="divider"></span><span id="location" class="truncate"></span><span class="grow"></span>
+    <span class="remote"><i data-icon="branch"></i><span id="tracking"></span></span>
+    <span id="sync"></span><span class="divider"></span>
+    <button id="pluginUpdates" aria-haspopup="dialog" data-hint="关于与更新"><i data-icon="download"></i></button>
+    <label class="language"><i data-icon="globe"></i><span id="languageCode"></span><select id="language" data-hint="切换界面语言"></select></label>
+  </footer>
+  <div id="fileMenu" role="menu" class="scroll context-menu" data-label="文件操作" hidden></div>
+  <div id="commitMenu" role="menu" class="scroll context-menu" data-label="历史操作" hidden></div>
+  <div id="branchMenu" role="menu" class="scroll" hidden></div>
+  <div id="tooltip" role="tooltip" hidden></div>
+  <div id="toast" role="alert" hidden><span></span><button id="retryLoad" data-hint="重新读取工作区" hidden><i data-icon="refresh"></i></button><button id="copyError" data-hint="复制错误" hidden><i data-icon="copy"></i></button><button data-hint="关闭通知"><i data-icon="close"></i></button></div>
+  <dialog id="updateDialog" aria-labelledby="updateTitle">
+    <div class="row">
+      <img width="24" height="24" src="/mark.svg" alt="">
+      <h2 id="updateTitle" data-i18n="关于与更新"></h2><span class="grow"></span>
+      <button id="closeUpdates" data-hint="关闭"><i data-icon="close"></i></button>
+    </div>
+    <section class="plugin-version">
+      <strong>GitDock <span id="pluginVersion"></span></strong>
+      <span id="pluginSource"></span>
+      <div id="pluginStatus" role="status"></div>
+      <code id="localUpdate" hidden>codex plugin add git-dock@git-dock-local</code>
+    </section>
+    <div id="onlineUpdates" hidden>
+      <details id="pluginLog" hidden>
+        <summary data-i18n="更新日志"></summary>
+        <div class="scroll" id="pluginNotes"></div>
+      </details>
+      <label class="row"><input type="checkbox" id="autoPlugin"><span data-i18n="每 24 小时自动检查一次"></span></label>
+      <div id="checkedPlugin"></div>
+      <div class="dialog-actions">
+        <button id="checkPlugin" class="outline" data-i18n="检查更新"></button>
+        <button id="skipPlugin" data-i18n="跳过此版本" hidden></button>
+        <button id="installPlugin" class="primary" data-i18n="立即更新" hidden></button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="dialog" aria-labelledby="title">
+    <div class="row"><h2 id="title"></h2><span class="grow"></span><button id="cancel" data-hint="关闭"><i data-icon="close"></i></button></div>
+    <div id="body"></div>
+    <div class="dialog-actions"><button id="back" class="outline"><i data-icon="close"></i><span data-i18n="取消"></span></button><button id="ok" class="primary"><i data-icon="check"></i><span></span></button></div>
+  </dialog>
+</body>
+</html>
