@@ -1,0 +1,152 @@
+name: Publish GitDock
+
+# Run in the base repository even for fork contributions, never on an unmerged PR head.
+on:
+  pull_request_target:
+    branches: [main]
+    types: [closed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitdock-release
+  queue: max
+
+env:
+  MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+
+jobs:
+  verify:
+    if: github.event.pull_request.merged == true && !contains(github.event.pull_request.labels.*.name, 'skip-release')
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.prepare.outputs.tag }}
+      tree: ${{ steps.prepare.outputs.tree }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.MERGE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prepare the merged source
+        id: prepare
+        run: |
+          test "$(git rev-parse HEAD)" = "$MERGE_SHA"
+          git merge-base --is-ancestor "$MERGE_SHA" refs/remotes/origin/main
+          node scripts/prepare-release.mjs
+      - name: Test and package the release
+        if: steps.prepare.outputs.tag != ''
+        env:
+          TAG: ${{ steps.prepare.outputs.tag }}
+          TREE: ${{ steps.prepare.outputs.tree }}
+        run: |
+          npm run check:version -- "$TAG"
+          npm ci --ignore-scripts
+          npm test
+          npm run test:dom
+          npm run dist
+          git diff --exit-code
+          test "$(git write-tree)" = "$TREE"
+      - uses: actions/upload-artifact@v4
+        if: steps.prepare.outputs.tag != ''
+        with:
+          name: gitdock-package
+          path: dist/GitDock-*.zip*
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: verify
+    if: needs.verify.result == 'success' && needs.verify.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    env:
+      TAG: ${{ needs.verify.outputs.tag }}
+      TREE: ${{ needs.verify.outputs.tree }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.MERGE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: gitdock-package
+          path: dist
+      - name: Reproduce the tested source
+        id: prepare
+        run: |
+          test "$(git rev-parse HEAD)" = "$MERGE_SHA"
+          git merge-base --is-ancestor "$MERGE_SHA" refs/remotes/origin/main
+          node scripts/prepare-release.mjs
+      - name: Prepare source tag and stable marketplace
+        id: refs
+        env:
+          CANDIDATE_TAG: ${{ steps.prepare.outputs.tag }}
+          CANDIDATE_TREE: ${{ steps.prepare.outputs.tree }}
+        run: |
+          set -euo pipefail
+          test "$TAG" = "$CANDIDATE_TAG"
+          test "$TREE" = "$CANDIDATE_TREE"
+          (cd dist && sha256sum --check "GitDock-${TAG#v}.zip.sha256")
+          node scripts/stable.mjs "$GITHUB_REPOSITORY" dist/stable "$MERGE_SHA"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if ! git show-ref --verify --quiet "refs/tags/$TAG"; then
+            release=$(git commit-tree "$TREE" -p "$MERGE_SHA" -m "GitDock $TAG")
+            echo "release=$release" >> "$GITHUB_OUTPUT"
+          fi
+
+          export GIT_DIR="$PWD/.git" GIT_INDEX_FILE="$RUNNER_TEMP/stable.index"
+          cd dist/stable
+          export GIT_WORK_TREE="$PWD"
+          git add -f -- .agents plugins LICENSE
+          tree=$(git write-tree)
+          args=("$tree" -m "GitDock $TAG")
+          if git show-ref --verify --quiet refs/remotes/origin/stable; then
+            if [[ "$(git rev-parse 'origin/stable^{tree}')" = "$tree" ]]; then
+              exit 0
+            fi
+            args+=(-p refs/remotes/origin/stable)
+          fi
+          commit=$(git commit-tree "${args[@]}")
+          echo "stable=$commit" >> "$GITHUB_OUTPUT"
+      - name: Publish verified package and marketplace
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ steps.refs.outputs.release }}
+          STABLE_COMMIT: ${{ steps.refs.outputs.stable }}
+        run: |
+          set -euo pipefail
+          push_ref() {
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin "$1"
+          }
+          if [[ -n "$RELEASE_COMMIT" ]]; then
+            push_ref "$RELEASE_COMMIT:refs/tags/$TAG"
+          fi
+          zip="dist/GitDock-${TAG#v}.zip"
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft); then
+            if [[ "$draft" = false ]]; then
+              test -z "$STABLE_COMMIT"
+              echo "$TAG already published"
+              exit 0
+            fi
+            test "$draft" = true
+            gh release upload "$TAG" "$zip" "$zip.sha256" --clobber
+          else
+            gh release create "$TAG" "$zip" "$zip.sha256" \
+              --draft --verify-tag --generate-notes --title "GitDock $TAG"
+          fi
+          if [[ -n "$STABLE_COMMIT" ]]; then
+            push_ref "$STABLE_COMMIT:refs/heads/stable"
+          fi
+          gh release edit "$TAG" --draft=false --latest

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.DS_Store
+.workflow/
+
+# Local development files
+.lcode-memory-*.tmp
+.lcodeignore
+.env
+.env.*
