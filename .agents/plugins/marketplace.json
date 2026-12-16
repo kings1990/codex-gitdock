@@ -1,0 +1,20 @@
+{
+  "name": "git-dock",
+  "interface": {
+    "displayName": "Codex GitDock"
+  },
+  "plugins": [
+    {
+      "name": "git-dock",
+      "source": {
+        "source": "local",
+        "path": "./plugins/git-dock"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}
