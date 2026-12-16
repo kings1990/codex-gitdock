@@ -13,7 +13,7 @@ function panel(t, html = '') {
   return window
 }
 
-test('提交变更树按最近模块和紧凑目录分组，保留文件原路径和状态', t => {
+test('Group committed files by nearest module and compact directory while preserving paths and status', t => {
   panel(t, '<div id="tree"></div><button id="fold"></button>')
   const tree = document.getElementById('tree')
   const fold = document.getElementById('fold')
@@ -46,7 +46,7 @@ test('提交变更树按最近模块和紧凑目录分组，保留文件原路�
   assert.equal(tree.querySelector('.directory').textContent, 'services/billing/src/main/java/com/app')
 })
 
-test('并行任务的命令和取消请求始终跟随底栏显示的任务，结束后不转移取消目标', async t => {
+test('Keep commands and cancellation bound to the displayed job without retargeting after completion', async t => {
   panel(t, '<button id="activity"></button><button id="stopJob"></button><span id="phase"></span>')
   const cancels = [], finish = [], polls = []
   window.setInterval = cb => polls.push(cb)
@@ -78,7 +78,7 @@ test('并行任务的命令和取消请求始终跟随底栏显示的任务，�
   assert.ok(stop.hidden)
 })
 
-test('行内差异不改变源文本或搜索偏移，关闭搜索后恢复强调', t => {
+test('Preserve source text and search offsets in inline diffs and restore highlighting when search closes', t => {
   const w = panel(t)
   for (const split of [false, true]) {
     const { lines } = parsePatch('@@ -1 +1 @@\n-const x = "🍎";\n+const x = "🍊";\n')
@@ -100,7 +100,7 @@ test('行内差异不改变源文本或搜索偏移，关闭搜索后恢复强�
   }
 })
 
-test('横向同步到较短的一侧时不回拉较长的一侧', t => {
+test('Avoid pulling the longer pane back when synchronizing horizontal scrolling', t => {
   const w = panel(t)
   const { lines } = parsePatch('@@ -1 +1 @@\n-abc\n+xyz\n')
   const { content } = codeView(lines, true)
@@ -119,7 +119,7 @@ test('横向同步到较短的一侧时不回拉较长的一侧', t => {
   assert.equal(left.scrollLeft, 50)
 })
 
-test('打包面板：差异读取失败可重试，跨仓库切换后仅取消状态栏指向的任务', async t => {
+test('Retry failed diff reads and cancel only the status bar job after switching repositories', async t => {
   const { text } = await panelResource(resource.uri)
   const repositories = ['alpha', 'beta'].map((name, id) => ({ id, name, root: '/' + name }))
   const jobs = new Map()

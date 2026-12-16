@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom'
 import { panelResource, resource } from '../plugins/git-dock/panel.mjs'
 import { createUpdates } from '../plugins/git-dock/ui/updates.mjs'
 
-test('后台提醒不弹窗；发布说明按纯文本显示，繁忙时不更新，确认版本后才安装', async t => {
+test('Keep background notifications silent, render notes as text and require an idle panel and confirmation to install', async t => {
   const { window } = new JSDOM((await panelResource(resource.uri)).text)
   const { document } = window
   Object.assign(globalThis, { document, window })

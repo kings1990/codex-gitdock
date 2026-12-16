@@ -15,7 +15,7 @@ function project(t, git = true, detached = false) {
   const cwd = join(root, 'src')
   mkdirSync(cwd, { recursive: true })
   if (git) execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root })
-  writeFileSync(join(cwd, 'mcp.mjs'), 'throw Error("不得执行仓库脚本")')
+  writeFileSync(join(cwd, 'mcp.mjs'), 'throw Error("Repository scripts must not run")')
   const client = panelClient(home, detached ? '/' : cwd)
   t.after(() => {
     client.close()
@@ -29,7 +29,7 @@ function project(t, git = true, detached = false) {
   return { root, cwd, configure, ...client }
 }
 
-test('内嵌页面自包含，不加载网络资源、不携带凭证，不接受任意资源路径', async t => {
+test('Serve a self-contained panel without network resources or credentials and reject arbitrary resource paths', async t => {
   const { send } = project(t, false)
   const { resources: [{ uri }] } = await send('resources/list')
   const { contents: [page] } = await send('resources/read', { uri })
@@ -44,7 +44,7 @@ test('内嵌页面自包含，不加载网络资源、不携带凭证，不接�
   await assert.rejects(send('resources/read', { uri: 'file:///etc/hosts' }))
 })
 
-test('桌面端缓存的旧入口也返回当前面板，仅允许确切的已发布地址', async t => {
+test('Serve the current panel only at exact current and previously published resource URIs', async t => {
   const { send } = project(t, false)
   const { resources } = await send('resources/list')
   assert.equal(resources.length, 1)
@@ -66,7 +66,7 @@ test('桌面端缓存的旧入口也返回当前面板，仅允许确切的已�
   }
 })
 
-test('宿主只转发工具参数和 threadId，凭证不进入正文，跨会话、伪造、越界操作均拒绝', async t => {
+test('Forward only tool arguments and threadId, keep credentials out of content and reject invalid or cross-session actions', async t => {
   const { root, call, send } = project(t)
   assert.equal((await send('tools/call', open)).isError, true)
   assert.equal((await call({ ...open, arguments: { repository: root } })).isError, true)
@@ -93,7 +93,7 @@ test('宿主只转发工具参数和 threadId，凭证不进入正文，跨会�
   assert.equal((await call(request)).isError, true)
 })
 
-test('GitDock 兼容旧仓库分组，已有新配置时不混入旧分组', async t => {
+test('Use legacy repository groups only when no new configuration exists', async t => {
   const { call, root, configure } = project(t, true, true)
   const choices = async () => {
     const session = (await call(open))._meta['git-dock/session']
@@ -105,7 +105,7 @@ test('GitDock 兼容旧仓库分组，已有新配置时不混入旧分组', asy
   assert.deepEqual(await choices(), [])
 })
 
-test('非仓库也能显示面板，不扫描磁盘或暴露无关分组', async t => {
+test('Show the panel outside repositories without scanning the disk or exposing unrelated groups', async t => {
   const { call, root, configure } = project(t, false)
   configure([[join(root, 'other')]])
   const session = (await call(open))._meta['git-dock/session']
@@ -113,7 +113,7 @@ test('非仓库也能显示面板，不扫描磁盘或暴露无关分组', async
   assert.equal((await call(ui(session, 'select', { choice: 0 }))).isError, true)
 })
 
-test('扩展从 / 启动时，仅列出显式配置；选择前禁止 Git 操作，选择后限定分组和面板', async t => {
+test('Require explicit repository selection at the filesystem root and scope subsequent operations to that selection', async t => {
   const { call, root, cwd, configure } = project(t, true, true)
   const web = join(cwd, 'web')
   const other = join(cwd, 'other')
@@ -142,7 +142,7 @@ test('扩展从 / 启动时，仅列出显式配置；选择前禁止 Git 操作
   assert.equal((await run('state', {}, second))._meta.gitDock.choices.length, 1)
 })
 
-test('父目录只提供已配置的直接子仓库，拒绝软链接、缺失路径和非根目录，失败后仍能选取', async t => {
+test('Offer only configured direct child repositories and allow retry after rejecting symlinks, missing paths or non-roots', async t => {
   const { call, root, cwd, configure } = project(t, false)
   const api = join(cwd, 'api')
   const link = join(cwd, 'link')

@@ -14,7 +14,7 @@ function compare(original, saved, patch) {
   ])
 }
 
-test('重复行按 Git 指定的位置标记，编辑远处、撤销和切换视图不移动原插入点', () => {
+test('Keep repeated lines at the Git insertion point across distant edits, undo and view changes', () => {
   const original = 'A\nA\nB\nC\nD\n', saved = 'A\nA\nA\nB\nC\nD\n'
   const ranges = compare(original, saved, '@@ -1,2 +1,3 @@\n A\n+A\n A\n')
   const inserted = [2, 2, '', 'A\n']
@@ -23,7 +23,7 @@ test('重复行按 Git 指定的位置标记，编辑远处、撤销和切换视
   assert.deepEqual(ranges(saved), [inserted])
 })
 
-test('只在变化的行内比较字符，空白上下文不能把两处替换合并', () => {
+test('Compare characters only within changed lines and keep replacements separated by whitespace distinct', () => {
   const a = 'a\n\nb\nx\nlast', b = 'A\n\nB\nx\nlast'
   const ranges = compare(a, b, '@@ -1,5 +1,5 @@\n-a\n+A\n \n-b\n+B\n x\n last\n')
   assert.deepEqual(ranges(b), [[0, 0, 'a\n', 'A\n'], [3, 3, 'b\n', 'B\n']])
@@ -32,7 +32,7 @@ test('只在变化的行内比较字符，空白上下文不能把两处替换�
   assert.deepEqual(ranges(a + '\n'), [[7, 7, 'last', 'last\n']])
 })
 
-test('编辑相邻缩进行时只标记有实际变化的行，撤销完整恢复 Git 分组', () => {
+test('Highlight only changed lines after adjacent indentation edits and restore Git hunks on undo', () => {
   const a = '  head\n  root\n  tail\n', b = '  head\n  \n  added\n  root\n  tail\n'
   const changes = parsePatch('@@ -1,3 +1,5 @@\n   head\n+  \n+  added\n   root\n   tail\n').changes
   const diffConfig = createEditorDiff(doc(b), changes)
@@ -50,7 +50,7 @@ test('编辑相邻缩进行时只标记有实际变化的行，撤销完整恢�
   assert.deepEqual(chunks(), [])
 })
 
-test('文件首尾的插入、纯删除、空文件和无末尾换行不产生额外行', () => {
+test('Avoid phantom lines at file boundaries, on deletion and in empty files or files without a final newline', () => {
   for (const [a, b, patch, expected] of [
     ['', '🍋', '@@ -0,0 +1 @@\n+🍋\n', [0, 0, '', '🍋']],
     ['x\n', '', '@@ -1 +0,0 @@\n-x\n', [0, 0, 'x\n', '']],

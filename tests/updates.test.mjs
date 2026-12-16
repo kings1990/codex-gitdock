@@ -57,7 +57,7 @@ function fixture(t) {
   return { options, calls, urls, release, source, market, root, entry, repository, local }
 }
 
-test('在线安装只注册一次 stable 市场；重复运行会刷新并核对实际安装版本', async t => {
+test('Register the stable marketplace once and refresh and verify the installed version on repeat runs', async t => {
   const { options, entry, local, market, repository } = fixture(t)
   const snapshot = join(market, 'plugins/git-dock')
   mkdirSync(snapshot, { recursive: true })
@@ -94,7 +94,7 @@ test('在线安装只注册一次 stable 市场；重复运行会刷新并核对
   assert.equal(refreshes, 2)
 })
 
-test('在线安装不覆盖本地版、停用的插件或不匹配的市场，也不与面板同时更新', async t => {
+test('Protect local, disabled and mismatched installations and prevent concurrent panel updates', async t => {
   const { options, entry, source, repository, calls, market } = fixture(t)
   const local = { pluginId: 'git-dock@git-dock-local', installed: true, enabled: true }
   const installed = [local]
@@ -116,7 +116,7 @@ test('在线安装不覆盖本地版、停用的插件或不匹配的市场，�
   assert.ok(!calls.includes('marketplace upgrade git-dock'))
 })
 
-test('已注册但未安装时先刷新市场；CLI 返回错误不能继续安装或报告成功', async t => {
+test('Refresh an existing marketplace before installation and propagate CLI errors', async t => {
   const { options, repository, calls } = fixture(t)
   const codex = async (...args) => {
     if (args[0] === 'list') return { installed: [] }
@@ -127,7 +127,7 @@ test('已注册但未安装时先刷新市场；CLI 返回错误不能继续安�
   assert.ok(!calls.includes('add git-dock@git-dock'))
 })
 
-test('本地包不联网、不执行 Codex；面板参数不能指定来源', async t => {
+test('Keep local packages offline and prevent the panel from overriding the update source', async t => {
   const { options, calls, urls, root } = fixture(t)
   rmSync(join(root, 'release.json'))
   const update = createUpdater(options)
@@ -136,7 +136,7 @@ test('本地包不联网、不执行 Codex；面板参数不能指定来源', as
   assert.deepEqual([calls, urls], [[], []])
 })
 
-test('按数字比较正式版，24 小时内复用结果，跳过与关闭检查跨进程保存，手动检查不受限', async t => {
+test('Compare stable versions numerically, cache for 24 hours and persist preferences without limiting manual checks', async t => {
   const { options, urls, calls, release } = fixture(t)
   let now = Date.now()
   options.now = () => now
@@ -163,7 +163,7 @@ test('按数字比较正式版，24 小时内复用结果，跳过与关闭检�
   assert.deepEqual(calls, [])
 })
 
-test('拒绝预发布、草稿、非标准标签、未经检查的版本和已变化的 stable 版本', async t => {
+test('Reject prereleases, drafts, malformed tags, unchecked versions and changes to stable', async t => {
   const { options, calls, release } = fixture(t)
   const update = createUpdater(options)
   const install = () => update({ action: 'install', version: '1.10.0' })
@@ -183,7 +183,7 @@ test('拒绝预发布、草稿、非标准标签、未经检查的版本和已�
   assert.ok(!calls.includes('marketplace upgrade git-dock'))
 })
 
-test('只更新注册的同源 stable 市场，升级后核对新缓存，重复点击不重复安装', async t => {
+test('Update only the registered same-source marketplace, verify the new cache and deduplicate installs', async t => {
   const { options, calls, source, market } = fixture(t)
   const update = createUpdater(options)
   const install = () => update({ action: 'install', version: '1.10.0' })
@@ -201,7 +201,7 @@ test('只更新注册的同源 stable 市场，升级后核对新缓存，重复
   assert.equal(calls.filter(v => v === 'marketplace upgrade git-dock').length, 1)
 })
 
-test('同时检查只发一个请求；失败后后台限频，手动检查可立即恢复', async t => {
+test('Coalesce concurrent checks and throttle background retries without delaying manual recovery', async t => {
   const { options, urls } = fixture(t)
   let resume, start
   const waiting = new Promise(resolve => { start = resolve })
@@ -227,7 +227,7 @@ test('同时检查只发一个请求；失败后后台限频，手动检查可�
   assert.equal(urls.length, 1)
 })
 
-test('不重新启用停用的插件，也不把与安装记录不符的缓存当成成功', async t => {
+test('Keep disabled plugins disabled and reject caches that disagree with installation records', async t => {
   const { options, calls, entry } = fixture(t)
   const run = options.codex
   options.codex = async (...args) => {
@@ -244,7 +244,7 @@ test('不重新启用停用的插件，也不把与安装记录不符的缓存�
   assert.equal((await update({ action: 'install', version: '1.10.0' })).error, 'install')
 })
 
-test('Codex 即使返回成功退出码，报告错误或未安装也不能报成功；缺失旧缓存时恢复', async t => {
+test('Reject reported errors or missing installs even on a successful CLI exit and recover from a missing old cache', async t => {
   const { options, root } = fixture(t)
   const run = options.codex
   options.codex = async (...args) => {

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { locales, messages } from '../plugins/git-dock/ui/messages.mjs'
 import { resolveLocale, translate, formatMessage } from '../plugins/git-dock/ui/i18n.mjs'
 
-test('语言优先级、地区变体、繁简体及未知语言回退', () => {
+test('Resolve language preferences, regional variants, Chinese scripts and unknown locales', () => {
   for (const [tag, expected] of Object.entries({
     'zh-Hant': 'zh-CN', 'zh-HK': 'zh-CN', zh_TW: 'zh-CN', 'zh-Hans-TW': 'zh-CN',
     'zh-SG': 'zh-CN', 'en-AU': 'en', 'ja-JP': 'en', 'xx': 'en'
@@ -13,7 +13,7 @@ test('语言优先级、地区变体、繁简体及未知语言回退', () => {
   assert.equal(resolveLocale(['constructor', 'toString']), 'en')
 })
 
-test('所有语言都覆盖面板文案，保留参数与用户原文', () => {
+test('Cover all panel messages in each language and preserve arguments and user text', () => {
   const slots = s => (s.match(/\{\d+\}/g) || []).sort()
   assert.deepEqual(Object.keys(locales), ['zh-CN', 'en'])
   for (const [key, value] of Object.entries(messages)) {

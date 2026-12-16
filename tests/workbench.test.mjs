@@ -5,6 +5,7 @@ import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, stat
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Repository } from '../plugins/git-dock/git.mjs'
+import { advanceRemote } from './remote.mjs'
 
 process.env.GIT_CONFIG_NOSYSTEM = '1'
 process.env.GIT_CONFIG_GLOBAL = '/dev/null'
@@ -43,7 +44,7 @@ const branchData = async (repo, ref) => {
   return { ref, oid, previous: upstream }
 }
 
-test('从选中的提交新建分支或工作树，拒绝过期、重名和目录穿越', async t => {
+test('Create branches and worktrees from selected commits and reject stale, duplicate or traversing targets', async t => {
   const { repo, run, git, root, write, read } = await project(t)
   git('branch', 'side')
   write('a', 'main\n')
@@ -68,7 +69,7 @@ test('从选中的提交新建分支或工作树，拒绝过期、重名和目�
   assert.equal(git('branch', '--show-current'), 'topic')
 })
 
-test('与工作区比较包含暂存、未暂存和未跟踪内容，不改动真实索引', async t => {
+test('Compare staged, unstaged and untracked files without changing the real index', async t => {
   const { run, repo, write, git } = await project(t)
   git('branch', 'base')
   write('a', 'committed\n')
@@ -89,7 +90,7 @@ test('与工作区比较包含暂存、未暂存和未跟踪内容，不改动�
   await assert.rejects(run('compareWorktree', base), /刷新/)
 })
 
-test('非当前分支推送绑定预览来源和提交，首次推送仅设置所选分支的跟踪', async t => {
+test('Bind non-current pushes to the reviewed source and commit and set tracking only for the selected branch', async t => {
   const { run, repo, git, remote } = await project(t)
   const peer = remote('origin')
   git('branch', 'topic')
@@ -109,7 +110,7 @@ test('非当前分支推送绑定预览来源和提交，首次推送仅设置�
   assert.equal((await repo.state()).upstream, '')
 })
 
-test('非当前更新仅快进指定分支；其他工作树占用、上游变化或分叉时不切换', async t => {
+test('Fast-forward only the selected branch and avoid switching on worktree conflicts, upstream changes or divergence', async t => {
   const { run, repo, git, remote, write, root } = await project(t)
   remote('origin')
   git('push', 'origin', 'main:dest')
@@ -141,7 +142,7 @@ test('非当前更新仅快进指定分支；其他工作树占用、上游变�
   assert.equal(git('rev-parse', 'HEAD'), git('rev-parse', 'diverged'))
 })
 
-test('变基重放多次普通提交，拒绝隐式压平合并历史', async t => {
+test('Replay ordinary commits during rebase and reject implicit flattening of merge history', async t => {
   const { run, repo, git, write } = await project(t)
   git('switch', '-c', 'side')
   write('b', 'other\n')
@@ -167,7 +168,7 @@ test('变基重放多次普通提交，拒绝隐式压平合并历史', async t 
 })
 
 for (const op of ['rebase', 'checkoutRebase']) {
-  test(op + ' 只改写确认方向的分支；脏工作区、缺少确认和失效引用都不切换', async t => {
+  test(op + ' rewrites only the confirmed branch and refuses to switch on dirty state, missing confirmation or stale refs', async t => {
     const { run, repo, git, write } = await project(t)
     git('switch', '-c', 'side')
     write('a', 'side\n')
@@ -193,7 +194,7 @@ for (const op of ['rebase', 'checkoutRebase']) {
   })
 }
 
-test('变基冲突可中止、按正确方向解决并继续', async t => {
+test('Abort a conflicted rebase or resolve it in the correct direction and continue', async t => {
   const { run, repo, git, write, read } = await project(t)
   git('switch', '-c', 'side')
   write('a', 'side\n')
@@ -223,7 +224,7 @@ test('变基冲突可中止、按正确方向解决并继续', async t => {
   }
 })
 
-test('工作区未跟踪文件与所选分支同名时只展示实际差异，不暂存', async t => {
+test('Show actual differences for untracked files matching branch paths without staging them', async t => {
   const { run, git, repo, write } = await project(t)
   git('switch', '-c', 'other')
   write('same', 'same\n')
@@ -241,7 +242,7 @@ test('工作区未跟踪文件与所选分支同名时只展示实际差异，�
   assert.equal(git('status', '--porcelain'), '?? delta\n?? same')
 })
 
-test('从远端检出并变基：新建跟踪分支、复用唯一跟踪分支、拒绝选错本地目标', async t => {
+test('Check out and rebase from a remote using a new or unique tracking branch and reject the wrong local target', async t => {
   const { run, git, repo, remote, write } = await project(t)
   remote('origin')
   git('switch', '-c', 'server')
@@ -266,7 +267,7 @@ test('从远端检出并变基：新建跟踪分支、复用唯一跟踪分支�
   assert.equal(git('rev-parse', 'origin/team/branch'), data.oid)
 })
 
-test('变基在切换前拦截忽略文件碰撞（包括中间提交），保留本地文件', async t => {
+test('Protect ignored files from collisions even in intermediate rebase commits before switching', async t => {
   const { run, git, repo, write, read } = await project(t)
   git('switch', '-c', 'side')
   write('secret', 'from branch\n')
@@ -283,7 +284,7 @@ test('变基在切换前拦截忽略文件碰撞（包括中间提交），保�
   assert.equal(read('secret'), 'keep\n')
 })
 
-test('推送只发送预览过的非当前提交，即使其他工具在网络写入前更新分支', async t => {
+test('Push only the reviewed non-current commit even if another tool moves the branch before transmission', async t => {
   const { run, git, repo, remote } = await project(t)
   const peer = remote('origin')
   git('branch', 'side')
@@ -301,27 +302,29 @@ test('推送只发送预览过的非当前提交，即使其他工具在网络�
 })
 
 for (const op of ['pullRebase', 'pullMerge']) {
-  test(op + ' 先抓取选中远端的最新提交，再整合到当前分支', async t => {
-    const { run, repo, git, remote, write } = await project(t)
+  test(op + ' fetches the latest selected remote tip before integrating it into the current branch', async t => {
+    const { root, run, repo, git, remote, write } = await project(t)
     const peer = remote('origin')
     git('push', 'origin', 'main:feature/x')
     const data = await branchData(repo, 'refs/remotes/origin/feature/x')
     git('switch', '-c', 'producer')
     write('a', 'remote\n')
     git('commit', '-am', 'remote')
-    git('push', peer, 'producer:feature/x')
+    advanceRemote(peer, root, 'producer', 'feature/x')
     git('switch', 'main')
     write('b', 'local\n')
     git('commit', '-am', 'local')
+    assert.equal(git('rev-parse', data.ref), data.oid)
     await run(op, data)
+    assert.equal(git('rev-parse', data.ref), git('rev-parse', 'producer'))
     assert.equal(git('rev-parse', op === 'pullMerge' ? 'HEAD^2' : 'HEAD~'), git('rev-parse', 'producer'))
     assert.equal(git('branch', '--show-current'), 'main')
     assert.equal(git('show', 'HEAD:b'), 'local')
   })
 }
 
-test('远端删除核对完整名称、远端默认分支、实际推送地址和最新远端 OID', async t => {
-  const { run, repo, git, remote } = await project(t)
+test('Verify the full name, default branch, push URL and latest remote object ID before deleting a remote branch', async t => {
+  const { root, run, repo, git, remote } = await project(t)
   const peer = remote('origin')
   git('push', 'origin', 'main:stable', 'main:topic')
   git('--git-dir', peer, 'symbolic-ref', 'HEAD', 'refs/heads/stable')
@@ -334,7 +337,8 @@ test('远端删除核对完整名称、远端默认分支、实际推送地址�
   await assert.rejects(run('deleteRemote', data))
   git('remote', 'set-url', '--push', 'origin', peer)
   git('commit', '--allow-empty', '-m', 'changed')
-  git('push', peer, 'main:topic')
+  advanceRemote(peer, root, 'main', 'topic')
+  assert.equal(git('rev-parse', data.ref), data.oid)
   await assert.rejects(run('deleteRemote', data))
   assert.equal(git('--git-dir', peer, 'rev-parse', 'topic'), git('rev-parse', 'HEAD'))
   git('fetch', 'origin')
@@ -343,7 +347,7 @@ test('远端删除核对完整名称、远端默认分支、实际推送地址�
   assert.equal(git('--git-dir', peer, 'rev-parse', 'stable'), stable.oid)
 })
 
-test('钩子重新暂存未选行、文件或系统文件时拦截，保留真实索引和磁盘', async t => {
+test('Reject hooks that stage unselected lines, files or system files and preserve the index and working tree', async t => {
   const { git, read, root, write, run, select } = await project(t)
   const hook = '.git/hooks/pre-commit'
   const head = git('rev-parse', 'HEAD')
@@ -372,7 +376,7 @@ test('钩子重新暂存未选行、文件或系统文件时拦截，保留真�
   }
 })
 
-test('自定义 hooksPath 下保留原钩子、参数、退出码和提交信息处理', async t => {
+test('Custom hooksPath preserves hooks, arguments, exit codes and commit message edits', async t => {
   const { git, root, write, run, select, read } = await project(t)
   const dir = ".git/team hooks 'quoted'"
   git('config', 'core.hooksPath', dir)
@@ -387,17 +391,17 @@ test('自定义 hooksPath 下保留原钩子、参数、退出码和提交信息
   hook('pre-commit', 'git add b')
   hook('prepare-commit-msg', 'echo prepared >> "$1"')
   hook('commit-msg', 'echo checked >> "$1"')
-  hook('reference-transaction', 'if test "$1" = prepared; then cat > .git/refs-seen; fi')
+  hook('reference-transaction', 'if test "$1" = prepared; then cat >> .git/refs-seen; fi')
   hook('post-commit', 'echo done >> .git/post-seen')
   await run('commit', data)
   assert.equal(git('log', '-1', '--format=%B'), 'subject\nprepared\nchecked')
-  assert.match(read('.git/refs-seen'), /refs\/heads\/main/)
+  assert.match(read('.git/refs-seen'), / refs\/heads\/main$/m)
   assert.equal(read('.git/post-seen'), 'done\n')
   assert.equal(git('config', 'core.hooksPath'), dir)
   assert.equal(git('status', '--porcelain'), '')
 })
 
-test('私有索引提交新增与删除，保留无关暂存版本', async t => {
+test('Commit additions and deletions through a private index without changing unrelated staged versions', async t => {
   const { git, write, run, select } = await project(t)
   git('rm', 'a')
   write('b', 'unrelated')
@@ -413,7 +417,7 @@ test('私有索引提交新增与删除，保留无关暂存版本', async t => 
   assert.equal(git('diff', '--name-only'), 'new')
 })
 
-test('暂存对象不变但执行位变化使旧确认失效', async t => {
+test('Invalidate confirmation when the executable bit changes even if the staged object stays the same', async t => {
   const { git, write, run, repo, select } = await project(t)
   git('config', 'core.filemode', 'false')
   write('a', 'edited')
@@ -427,7 +431,7 @@ test('暂存对象不变但执行位变化使旧确认失效', async t => {
   assert.match(git('ls-tree', 'HEAD', 'a'), /^100755 /)
 })
 
-test('首次提交前的全部变更基于空树，保留两层独立预览', async t => {
+test('Compare against the empty tree before the first commit and keep separate previews for both layers', async t => {
   const { git, write, run } = await project(t)
   git('switch', '--orphan', 'empty')
   write('a', 'one\n')
@@ -439,7 +443,7 @@ test('首次提交前的全部变更基于空树，保留两层独立预览', as
   assert.match(await diff('work'), / one\n\+two/)
 })
 
-test('core.eol=crlf 时先保护原始 LF 字节，显式 eol=lf 仍可备份恢复', async t => {
+test('Protect original LF bytes under core.eol=crlf and restore files with explicit eol=lf', async t => {
   const { git, write, read, run, select } = await project(t)
   git('config', 'core.eol', 'crlf')
   write('.gitattributes', '*.txt text\n')
@@ -463,7 +467,7 @@ test('core.eol=crlf 时先保护原始 LF 字节，显式 eol=lf 仍可备份恢
   for (const path of ['tracked.txt', 'fresh.txt']) assert.equal(read(path), 'edited\n')
 })
 
-test('含系统文件的外部储藏可预览，但拒绝整批恢复且保留副本', async t => {
+test('Preview external stashes containing system files but reject bulk restoration and keep the stash', async t => {
   const { git, write, read, run } = await project(t)
   const path = 'dir/THUMBS.db'
   write(path, 'metadata')
@@ -478,7 +482,7 @@ test('含系统文件的外部储藏可预览，但拒绝整批恢复且保留�
   assert.equal(read('b'), 'base\n')
 })
 
-test('分叉合并在写入前拦截系统文件，不阻断快进已有提交', async t => {
+test('Reject system files before writing a divergent merge but allow fast-forwarding existing commits', async t => {
   const { git, write, run, read } = await project(t)
   git('switch', '-c', 'topic')
   write('nested/desktop.ini', 'metadata')
@@ -500,7 +504,7 @@ test('分叉合并在写入前拦截系统文件，不阻断快进已有提交',
   assert.equal(git('rev-parse', 'HEAD'), source.oid)
 })
 
-test('取消跟踪且已被忽略的本地副本不能被重新提交', async t => {
+test('Prevent recommitting ignored local copies after untracking them', async t => {
   const { git, read, write, run, select } = await project(t)
   git('rm', '--cached', 'a')
   write('.gitignore', 'a\n')
@@ -513,7 +517,7 @@ test('取消跟踪且已被忽略的本地副本不能被重新提交', async t 
   assert.equal(read('a'), 'local only')
 })
 
-test('目录换文件及反向替换均不能夹带未选路径，索引内容保持不变', async t => {
+test('Reject unselected paths during file-directory replacements in either direction and preserve the index', async t => {
   const { git, root, write, run, select } = await project(t)
   write('dir/a', 'old')
   git('add', 'dir')
@@ -532,7 +536,7 @@ test('目录换文件及反向替换均不能夹带未选路径，索引内容�
   assert.equal(git('diff', '--cached', '--name-only'), 'dir/a')
 })
 
-test('搁置和回滚在移除文件前拒绝不可逆属性转换', async t => {
+test('Reject irreversible attribute conversions before shelving or rolling back files', async t => {
   const { write, select, run, read, git } = await project(t)
   write('.gitattributes', 'a text eol=lf\n*.txt ident\n')
   for (const [path, text] of [['a', 'old\r\nnew\n'], ['x.txt', '$Id: original $\n']]) {
@@ -545,7 +549,7 @@ test('搁置和回滚在移除文件前拒绝不可逆属性转换', async t => 
   assert.equal(git('diff', '--cached'), '')
 })
 
-test('净差异为空时仍可审阅索引与工作区，外部储藏同样显示两层差异', async t => {
+test('Show both layers of local changes and external stashes even when the net diff is empty', async t => {
   const { git, write, run, read } = await project(t)
   write('b', 'stage\n')
   git('add', 'b')
@@ -562,7 +566,7 @@ test('净差异为空时仍可审阅索引与工作区，外部储藏同样显�
   assert.equal(git('show', ':b'), 'stage')
 })
 
-test('编辑完整工作区文件，按视图读取基准，保留 BOM、换行、权限和真实暂存版本', async t => {
+test('Edit full files against the selected baseline while preserving BOM, line endings, permissions and staged content', async t => {
   const { git, read, write, run, select, root } = await project(t)
   write('a', 'staged\n')
   git('add', 'a')
@@ -595,7 +599,7 @@ test('编辑完整工作区文件，按视图读取基准，保留 BOM、换行�
   assert.equal(git('ls-files', '--', path), '')
 })
 
-test('编辑必须绑定已读取的版本，不能覆盖外部改动、跨文件写入或使用截断内容', async t => {
+test('Bind edits to a full read of the same file and reject external changes or truncated input', async t => {
   const { read, write, run, select, git } = await project(t)
   write('a', 'work\n')
   write('b', 'work\n')
@@ -622,7 +626,7 @@ test('编辑必须绑定已读取的版本，不能覆盖外部改动、跨文�
   await assert.rejects(run('editFile', { layer: 'all', files: [{ path: '../a' }] }))
 })
 
-test('拒绝通过软链接或硬链接编辑文件', { skip: process.platform === 'win32' }, async t => {
+test('Reject edits through symbolic and hard links', { skip: process.platform === 'win32' }, async t => {
   const { root, select, run, read } = await project(t)
   symlinkSync('a', join(root, 'sym'))
   linkSync(join(root, 'a'), join(root, 'hard'))
@@ -632,7 +636,7 @@ test('拒绝通过软链接或硬链接编辑文件', { skip: process.platform =
   assert.equal(read('a'), 'one\ntwo\nthree\n')
 })
 
-test('行内勾选：一次提交多个文件的部分改动与整文件，未选内容保持原暂存状态', async t => {
+test('Commit partial and whole files together while preserving unselected staging', async t => {
   const { git, write, run, select, read } = await project(t)
   write('a', 'ONE\ntwo\nTHREE\n')
   write('b', 'before\nbase\nafter\n')
@@ -660,7 +664,7 @@ test('行内勾选：一次提交多个文件的部分改动与整文件，未�
   assert.equal(read('other'), 'later')
 })
 
-test('行内勾选：提交暂存版本和修订提交都只写入所选部分', async t => {
+test('Commit or amend only selected lines of staged content', async t => {
   const { git, write, run, select, read } = await project(t)
   async function pick(path, wanted) {
     const [file] = await select(path)
@@ -683,7 +687,7 @@ test('行内勾选：提交暂存版本和修订提交都只写入所选部分',
   assert.equal(git('diff', '--name-only'), 'b')
 })
 
-test('行内勾选：无效或过期选区、索引锁、钩子夹带改动均不得退化成整文件提交', async t => {
+test('Never fall back to whole-file commits on invalid selections, stale state, index locks or hook interference', async t => {
   const { git, root, write, run, select, read } = await project(t)
   write('a', 'one\npick\ntwo\nthree\nkeep\n')
   write('b', 'staged')
@@ -712,7 +716,7 @@ test('行内勾选：无效或过期选区、索引锁、钩子夹带改动均�
   await assert.rejects(commit({ rows, patchId }), /刷新/)
 })
 
-test('按行暂存、反向取消、仅提交选中索引版本，保留磁盘和其他暂存内容', async t => {
+test('Stage and unstage lines and commit selected index versions while preserving disk and unrelated staging', async t => {
   const { git, read, write, run, select } = await project(t)
   write('a', 'ONE\ntwo\nTHREE\n')
   write('b', 'other')
@@ -737,7 +741,7 @@ test('按行暂存、反向取消、仅提交选中索引版本，保留磁盘�
   await assert.rejects(run('stageLines', { files, layer: 'work', rows: [6] }))
 })
 
-test('分块暂存支持多处偏移、无尾换行，拒绝伪造行与系统文件', async t => {
+test('Stage multiple offset hunks without a final newline and reject forged lines and system files', async t => {
   const { git, write, run, select } = await project(t)
   const mid = 'line\n'.repeat(18)
   write('a', 'old\n' + mid + 'last')
@@ -755,7 +759,7 @@ test('分块暂存支持多处偏移、无尾换行，拒绝伪造行与系统�
   await assert.rejects(run('commitIndex', { files: await select('.DS_Store'), message: 'no' }))
 })
 
-test('推送预览按独立 pushRemote 定位，拒绝失效确认，保留拉取目标', async t => {
+test('Preview the configured pushRemote, reject expired confirmation and preserve the pull target', async t => {
   const { git, write, remote, repo, run } = await project(t)
   const origin = remote('origin'), fork = remote('fork')
   git('push', '-u', 'origin', 'main')
@@ -790,7 +794,7 @@ test('推送预览按独立 pushRemote 定位，拒绝失效确认，保留拉�
   assert.notEqual(gone.revision, s.revision)
 })
 
-test('修订和撤销仅针对未共享提交，撤销保留代码，拒绝未确认和已推送版本', async t => {
+test('Amend or undo only confirmed unpublished commits and keep changes on undo', async t => {
   const { git, read, write, run, select, remote } = await project(t)
   write('a', 'updated')
   git('commit', '-am', 'wrong')
@@ -811,7 +815,7 @@ test('修订和撤销仅针对未共享提交，撤销保留代码，拒绝未�
   await assert.rejects(run('amend', { message: 'no', files: [] }))
 })
 
-test('分支比较、重命名、跟踪与安全删除绑定来源提交', async t => {
+test('Bind branch comparison, rename, tracking and safe deletion to the source commit', async t => {
   const { git, run, remote } = await project(t)
   remote('origin')
   git('push', '-u', 'origin', 'main')
@@ -830,7 +834,7 @@ test('分支比较、重命名、跟踪与安全删除绑定来源提交', async
   await assert.rejects(run('deleteBranch', { ref: 'refs/heads/main', oid: git('rev-parse', 'HEAD') }))
 })
 
-test('挑选、反向提交和单文件恢复不会覆盖本地编辑', async t => {
+test('Protect local edits during cherry-pick, revert and single-file restore', async t => {
   const { git, write, read, run } = await project(t)
   git('switch', '-c', 'feature')
   write('a', 'feature')
@@ -850,7 +854,7 @@ test('挑选、反向提交和单文件恢复不会覆盖本地编辑', async t 
   assert.equal(read('a'), 'keep')
 })
 
-test('合并冲突展示三方内容，拒绝过期结果，支持编辑后完成及取消合并', async t => {
+test('Show all three conflict versions, reject stale results and allow manual resolution or abort', async t => {
   const { git, write, run, repo, read } = await project(t)
   git('switch', '-c', 'other')
   write('a', 'theirs\n')
@@ -879,7 +883,7 @@ test('合并冲突展示三方内容，拒绝过期结果，支持编辑后完�
   assert.equal((await repo.state()).blocked, '')
 })
 
-test('部分新增支持特殊路径，钩子拒绝后保留两层版本，全部取消暂存后返回未跟踪状态', async t => {
+test('Handle partial additions on unusual paths, preserve both layers on hook rejection and unstage back to untracked', async t => {
   const { write, git, read, run, select } = await project(t)
   const path = process.platform === 'win32' ? '[ab] file' : ':(glob)* file\n'
   write(path, 'first\nsecond\n')
@@ -898,7 +902,7 @@ test('部分新增支持特殊路径，钩子拒绝后保留两层版本，全�
   assert.equal(read(path), 'first\nsecond\n')
 })
 
-test('预览依据实际 pushurl，禁止过期、未确认、非快进和多地址推送', async t => {
+test('Preview the effective pushurl and reject stale, unconfirmed, non-fast-forward or multi-URL pushes', async t => {
   const { git, remote, run, repo } = await project(t)
   const origin = remote('origin'), peer = remote('peer')
   git('push', '-u', 'origin', 'main')
@@ -922,7 +926,7 @@ test('预览依据实际 pushurl，禁止过期、未确认、非快进和多地
   await assert.rejects(run('pushPreview', data), /多个/)
 })
 
-test('Cherry-pick 冲突可选择传入版本并完成，删除冲突可保留删除结果', async t => {
+test('Resolve cherry-pick conflicts by accepting incoming changes or keeping deletions', async t => {
   const { git, run, write, repo, read } = await project(t)
   git('switch', '-c', 'side')
   write('b', 'theirs')
@@ -950,7 +954,7 @@ test('Cherry-pick 冲突可选择传入版本并完成，删除冲突可保留�
   assert.equal(git('ls-files', '--', 'a'), '')
 })
 
-test('删除历史可找回原文件，不覆盖后来被忽略的同名文件', async t => {
+test('Restore deleted files from history without overwriting newly ignored files', async t => {
   const { git, run, write, read, root } = await project(t)
   git('rm', 'a')
   git('commit', '-m', 'delete')

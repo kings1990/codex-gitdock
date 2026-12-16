@@ -30,7 +30,7 @@ async function project(t) {
   return { dir, root, git, write, repo, run, select }
 }
 
-test('按最近的 pom.xml 分组；忽略项单独读取，不参与勾选和写入', async t => {
+test('Group files by the nearest pom.xml and load ignored files separately as read-only', async t => {
   const { root, write, repo, run } = await project(t)
   mkdirSync(join(root, 'api/core/src'), { recursive: true })
   mkdirSync(join(root, 'cache'))
@@ -46,7 +46,7 @@ test('按最近的 pom.xml 分组；忽略项单独读取，不参与勾选和�
   await assert.rejects(repo.execute('diff', { path: 'local.tmp' }))
 })
 
-test('列表创建、移动、重启、改名和删除；拒绝过期请求、重名、越界及伪造文件', async t => {
+test('Persist changelist edits and reject stale requests, duplicates, invalid moves and forged files', async t => {
   const { root, dir, git, write, repo, run, select } = await project(t)
   write('a', 'changed')
   write('new', 'untracked')
@@ -74,7 +74,7 @@ test('列表创建、移动、重启、改名和删除；拒绝过期请求、�
   assert.equal(git('status', '--porcelain'), before)
 })
 
-test('搁置仅处理选中项，保留其他暂存项；二进制、删除和未跟踪文件可在重启后恢复', async t => {
+test('Shelve only selected changes and restore binary, deleted and untracked files after restart', async t => {
   const { root, dir, git, write, run, select, repo } = await project(t)
   const binary = Buffer.from([0, 255, 2, 3])
   const name = process.platform === 'win32' ? '[a] 中文 &.txt' : ':(glob)* 中文\n.txt'
@@ -116,7 +116,7 @@ test('搁置仅处理选中项，保留其他暂存项；二进制、删除和�
   assert.equal((await repo.execute('saved', { kind })).entries.length, 0)
 })
 
-test('回滚先留搁置备份；拒绝未跟踪、过时、重复、混合暂存和伪造的请求', async t => {
+test('Back up rollbacks and reject untracked, stale, duplicate, partially staged or forged changes', async t => {
   const { write, git, root, repo, run, select } = await project(t)
   write('a', 'stage')
   git('add', 'a')
@@ -140,7 +140,7 @@ test('回滚先留搁置备份；拒绝未跟踪、过时、重复、混合暂�
   assert.equal(git('show', ':a'), 'first')
 })
 
-test('Git 储藏与 Shelf 分离，按对象 ID 预览和应用，保留副本，不夹带无关暂存项', async t => {
+test('Preview and apply Git stashes by object ID without consuming them or including unrelated staged changes', async t => {
   const { write, git, repo, run, select, root } = await project(t)
   const kind = 'stash'
   write('b', 'other')
@@ -172,7 +172,7 @@ test('Git 储藏与 Shelf 分离，按对象 ID 预览和应用，保留副本�
   assert.equal((await repo.execute('saved', { kind: 'shelf' })).entries.length, 0)
 })
 
-test('拒绝把搁置副本写到符号链接目录，失败不改工作区', async t => {
+test('Reject symlinked shelf directories without changing the working tree', async t => {
   const { dir, repo, write, run, select, root } = await project(t)
   write('a', 'keep')
   symlinkSync(dir, join(repo.dir, 'git-desk-shelf'), 'junction')
@@ -180,7 +180,7 @@ test('拒绝把搁置副本写到符号链接目录，失败不改工作区', as
   assert.equal(readFileSync(join(root, 'a'), 'utf8'), 'keep')
 })
 
-test('恢复前拒绝已被忽略的同名目标，不部分应用储藏', async t => {
+test('Reject ignored restore targets before applying any part of a stash', async t => {
   const { root, write, repo, git, run, select } = await project(t)
   write('a', 'saved\n')
   write('scratch', 'saved\n')
@@ -195,7 +195,7 @@ test('恢复前拒绝已被忽略的同名目标，不部分应用储藏', async
   assert.equal(readFileSync(join(root, 'a'), 'utf8'), 'first\n')
 })
 
-test('搁置的暂存新增和删除均可恢复，已变动的副本不可应用或删除', async t => {
+test('Restore staged additions and deletions and reject modified shelf copies on apply or delete', async t => {
   const { root, write, repo, git, run, select } = await project(t)
   write('new', 'data\n')
   git('add', 'new')
@@ -219,7 +219,7 @@ test('搁置的暂存新增和删除均可恢复，已变动的副本不可应�
   assert.ok((await repo.execute('saved', { kind })).entries.some(entry => entry.name === '可用'))
 })
 
-test('选中带通配符的文件不连带同前缀文件；储藏恢复保留暂存状态', async t => {
+test('Treat wildcard paths literally and preserve staging when restoring a stash', async t => {
   const { write, git, repo, run, select } = await project(t)
   const pattern = process.platform === 'win32' ? '[a]' : 'a*'
   write(pattern, 'initial')
@@ -238,7 +238,7 @@ test('选中带通配符的文件不连带同前缀文件；储藏恢复保留�
   assert.deepEqual(git('status', '--porcelain').split('\n').sort(), [' M a', 'M  ' + pattern])
 })
 
-test('不覆盖损坏的本地变更列表，也不执行写操作', async t => {
+test('Block writes without overwriting corrupt changelist data', async t => {
   const { repo } = await project(t)
   const path = join(repo.dir, 'git-desk-lists.json')
   const { revision } = await repo.state()

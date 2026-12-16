@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { JSDOM } from 'jsdom'
 import { codeView, createDiffSearch, fileIcon, fileStatusCode, icon, layout, paired, parsePatch } from '../plugins/git-dock/ui/view.mjs'
 
-test('文件图标按文件名优先、扩展名其次匹配，未知类型沿用文档图标', t => {
+test('Resolve icons by filename before extension and use a document icon for unknown files', t => {
   const { window } = new JSDOM()
   globalThis.document = window.document
   t.after(() => { delete globalThis.document; window.close() })
@@ -37,7 +37,7 @@ test('文件图标按文件名优先、扩展名其次匹配，未知类型沿�
   }
 })
 
-test('工作区和历史共用状态标识，未跟踪的 U 与合并冲突分开', () => {
+test('Share status badges between the working tree and history and distinguish untracked files from conflicts', () => {
   assert.equal(fileStatusCode('??'), 'U')
   for (const status of ['UU', 'AU', 'UA', 'UD', 'DU', 'AA', 'DD', 'U']) {
     assert.equal(fileStatusCode(status), '!', status)
@@ -48,7 +48,7 @@ test('工作区和历史共用状态标识，未跟踪的 U 与合并冲突分�
   assert.equal(fileStatusCode('AM'), 'M')
 })
 
-test('统一和并排差异保留行号、空白和不同长度的替换块', () => {
+test('Preserve line numbers, whitespace and uneven replacements in unified and side-by-side diffs', () => {
   const patch = '--- a/src\n+++ b/src\n@@ -7,2 +8,3 @@\n-old\n+new\n+second\n same\n@@ -15 +17 @@\n-last\n'
   const { plus, minus, lines } = parsePatch(patch)
   assert.equal(plus, 2)
@@ -64,7 +64,7 @@ test('统一和并排差异保留行号、空白和不同长度的替换块', ()
   assert.equal(pairs[5][1], undefined)
 })
 
-test('统一和并排差异只去掉 Git 标记，保留代码开头的运算符、缩进和空行', t => {
+test('Strip only Git markers and preserve leading operators, indentation and blank lines in both diff views', t => {
   const { window } = new JSDOM()
   globalThis.document = window.document
   t.after(() => { delete globalThis.document; window.close() })
@@ -78,7 +78,7 @@ test('统一和并排差异只去掉 Git 标记，保留代码开头的运算符
   }
 })
 
-test('并排差异按行查找，忽略标记、行号和重复上下文，切换视图保留当前匹配', t => {
+test('Search by line without matching markers, numbers or duplicate context and retain the active match across views', t => {
   const { window } = new JSDOM()
   globalThis.document = window.document
   t.after(() => { delete globalThis.document; window.close() })
@@ -125,7 +125,7 @@ test('并排差异按行查找，忽略标记、行号和重复上下文，切�
   assert.equal(document.querySelector('mark'), null)
 })
 
-test('拓扑图按真实父节点分叉、汇合，不重复画共同祖先', () => {
+test('Draw forks and merges from actual parents without duplicating common ancestors', () => {
   const { graph, width } = layout([
     { hash: 'merge', parents: ['a', 'b'] },
     { hash: 'b', parents: ['root'] },
@@ -140,7 +140,7 @@ test('拓扑图按真实父节点分叉、汇合，不重复画共同祖先', ()
   assert.equal(graph[3].edges.length, 1)
 })
 
-test('Codex 发现 GitDock 会话标签页，交互工具只对应用可见', () => {
+test('Expose the GitDock session tab to Codex and keep interactive tools app-only', () => {
   const root = new URL('../', import.meta.url)
   const read = path => readFileSync(new URL(path, root), 'utf8')
   const { name: market, plugins: [plugin] } = JSON.parse(read('.agents/plugins/marketplace.json'))

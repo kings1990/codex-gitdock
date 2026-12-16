@@ -10,7 +10,7 @@ import { validPath } from '../plugins/git-dock/git-utils.mjs'
 const windows = process.platform === 'win32'
 const installer = name => new URL('../install/' + name, import.meta.url)
 
-test('通用安装包包含三端入口，脚本换行与解释器兼容', () => {
+test('Ship platform launchers with compatible interpreters and line endings', () => {
   for (const file of ['macos.command', 'linux.sh']) {
     const script = readFileSync(installer(file), 'utf8')
     assert.match(script, /^#!\/bin\/(?:z)?sh\n/)
@@ -21,7 +21,7 @@ test('通用安装包包含三端入口，脚本换行与解释器兼容', () =>
   assert.match(cmd, /call npm(?:\.cmd)? run install:codex/i)
 })
 
-test('npx 入口缺少 Codex CLI 时提示安装依赖并返回非零', t => {
+test('Exit with installation guidance when npx cannot find the Codex CLI', t => {
   const home = mkdtempSync(join(tmpdir(), 'GitDock no CLI '))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const child = spawnSync(process.execPath, [fileURLToPath(installer('gitdock.mjs'))], {
@@ -34,7 +34,7 @@ test('npx 入口缺少 Codex CLI 时提示安装依赖并返回非零', t => {
   assert.equal(child.stdout, '')
 })
 
-test('从其他目录启动安装器，路径含空格；注册失败时不安装，安装失败时返回非零', t => {
+test('Handle installer paths with spaces from another directory and propagate registration and installation failures', t => {
   const dir = mkdtempSync(join(tmpdir(), 'GitDock test-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const root = join(dir, 'GitDock package')
@@ -70,7 +70,7 @@ test('从其他目录启动安装器，路径含空格；注册失败时不安�
   }
 })
 
-test('Git 文件路径保留正斜杠；Windows 拒绝反斜杠穿越和驱动器相对路径', () => {
+test('Keep Git paths slash-separated and reject Windows traversal and drive-relative paths', () => {
   assert.ok(validPath('src/中文 file.txt'))
   for (const file of ['..\\outside', 'dir\\.git\\config', 'C:relative', 'file:stream']) {
     assert.equal(validPath(file), !windows)

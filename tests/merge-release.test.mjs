@@ -56,7 +56,7 @@ function fixture(t) {
   return { git, prepare, publish, merge, first, version, json }
 }
 
-test('仅发布合入 main 的 PR，跳过标签优先，不接受错位的检出提交', t => {
+test('Release only merged PRs targeting main, honor skip-release and reject mismatched checkouts', t => {
   const { git, prepare, first } = fixture(t)
   assert.ok(!prepare([], {}, 'opened').tag)
   assert.ok(!prepare([], { merged: false }).tag)
@@ -69,7 +69,7 @@ test('仅发布合入 main 的 PR，跳过标签优先，不接受错位的检�
   assert.throws(() => prepare(), /merge-base --is-ancestor/)
 })
 
-test('补丁、次版本和主版本按顺序发布，保留面板历史，不回写 main；重试不重复升版', t => {
+test('Publish patch, minor and major releases without rewriting main, losing panel history or bumping twice on retry', t => {
   const { git, prepare, publish, merge, first, version, json } = fixture(t)
   const [major, minor, patch] = version.split('.').map(Number)
   const initial = prepare()
@@ -93,7 +93,7 @@ test('补丁、次版本和主版本按顺序发布，保留面板历史，不�
   assert.ok(!prepare().tag)
 })
 
-test('已有同名标签指向其他内容时停止，不替换标签', t => {
+test('Stop on an existing conflicting tag without replacing it', t => {
   const { git, prepare, first } = fixture(t)
   const { tag } = prepare()
   git('restore', '--staged', '--worktree', '--', '.')

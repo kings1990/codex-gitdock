@@ -28,7 +28,7 @@ function projects(t) {
   return { roots: roots.map(normalize), dir, groupsFile }
 }
 
-test('多会话按实际工作目录启动，分组不泄漏，仓库的写入凭证不能混用', async t => {
+test('Start sessions in their actual directories and isolate groups and write credentials', async t => {
   const { roots: [a, b, c], groupsFile } = projects(t)
   const one = await openWorkspace(join(a, 'src'), { groupsFile })
   const two = await openWorkspace(b, { groupsFile })
@@ -55,7 +55,7 @@ test('多会话按实际工作目录启动，分组不泄漏，仓库的写入�
   assert.equal((await two.execute('state', {})).root, b)
 })
 
-test('worktree 不跳回主目录；同源仓库跨进程写互斥，其他项目不受影响', async t => {
+test('Keep linked worktrees in place and serialize cross-process writes without blocking unrelated projects', async t => {
   const { roots: [a, b], dir, groupsFile } = projects(t)
   git(a, '-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '--allow-empty', '-m', 'initial')
   const linked = join(dir, 'work tree')
@@ -85,25 +85,25 @@ test('worktree 不跳回主目录；同源仓库跨进程写互斥，其他项�
   assert.equal(git(a, 'branch', '--show-current'), 'main')
 })
 
-test('启动器只提示 Codex 面板入口，不支持独立服务', t => {
+test('Direct users to the Codex panel instead of starting a standalone service', t => {
   const { roots: [root] } = projects(t)
   const run = (...args) => execFileSync(process.execPath, [launch, ...args], {
     cwd: root, encoding: 'utf8', stdio: 'pipe', timeout: 5000
   })
   assert.match(run(), /Codex.*侧边面板/)
-  assert.throws(() => run('--no-open', root), /不支持的参数/)
+  assert.throws(() => run('--no-open', root), /Unsupported option/)
 })
 
-test('多项目共用动态操作，重复安装不覆盖，已有环境保留，非仓库不猜目标', t => {
+test('Share a dynamic action across projects without overwriting existing environments or guessing repository roots', t => {
   const { roots: [a, b, c], dir } = projects(t)
   const file = root => join(root, '.codex/environments/environment.toml')
   const invoke = (...args) => execFileSync(process.execPath, [setup, ...args], { encoding: 'utf8', stdio: 'pipe' })
   assert.throws(() => invoke(a, dir))
   assert.equal(existsSync(file(a)), false)
-  invoke(a, b)
+  assert.match(invoke(a, b), /^Created /)
   const env = readFileSync(file(a), 'utf8')
   assert.match(env, /^name = "GitDock"$/m)
-  invoke(a, b)
+  assert.match(invoke(a, b), /^Already configured /)
   assert.equal(readFileSync(file(a), 'utf8'), env)
   const command = root => JSON.parse(readFileSync(file(root), 'utf8').match(/^command = (.+)$/m)[1])
   assert.equal(command(a), command(b))
@@ -118,11 +118,11 @@ test('多项目共用动态操作，重复安装不覆盖，已有环境保留�
   assert.throws(() => execFileSync(process.execPath, [launch, '--check'], { cwd: dir, stdio: 'pipe' }))
   mkdirSync(join(c, '.codex/environments'), { recursive: true })
   writeFileSync(file(c), 'version = 1\nname = "existing"\n')
-  assert.throws(() => invoke(c))
+  assert.throws(() => invoke(c), /Refusing to overwrite/)
   assert.equal(readFileSync(file(c), 'utf8'), 'version = 1\nname = "existing"\n')
 })
 
-test('分组只接受明确的工作区根目录，缺失的成员不会导致回退到父仓库', async t => {
+test('Require explicit workspace roots and never fall back to a parent repository for missing members', async t => {
   const { roots: [a, b, c], groupsFile } = projects(t)
   writeFileSync(groupsFile, JSON.stringify([[a, b], [a, c]]))
   await assert.rejects(openWorkspace(a, { groupsFile }), /多个分组/)

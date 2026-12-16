@@ -5,14 +5,14 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } 
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
-test('npm 安装器和插件元数据使用 MIT 许可证', () => {
+test('Declare the MIT license in installer and plugin metadata', () => {
   const json = file => JSON.parse(readFileSync(new URL('../' + file, import.meta.url), 'utf8'))
   assert.equal(json('package.json').license, 'MIT')
   assert.equal(json('package-lock.json').packages[''].license, 'MIT')
   assert.equal(json('plugins/git-dock/.codex-plugin/plugin.json').license, 'MIT')
 })
 
-test('同步版本、拒绝不匹配标签及启动路径漂移，构建独立的 stable 市场', t => {
+test('Synchronize versions, reject tag and launch path mismatches and build an independent stable marketplace', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'GitDock release '))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   for (const entry of ['.agents', 'plugins', 'scripts', 'package.json', 'package-lock.json', 'LICENSE']) {

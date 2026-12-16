@@ -24,7 +24,7 @@ export function panelClient(home, cwd) {
     else resolve(message.result)
   })
   child.on('exit', () => {
-    for (const { reject } of pending.values()) reject(new Error('面板服务已退出'))
+    for (const { reject } of pending.values()) reject(new Error('Panel server exited'))
   })
   function send(method, params = {}) {
     return new Promise((resolve, reject) => {

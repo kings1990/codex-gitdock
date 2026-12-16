@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path'
 import { Repository } from '../plugins/git-dock/git.mjs'
 import { openWorkspace } from '../plugins/git-dock/workspace.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
+import { advanceRemote } from './remote.mjs'
 process.env.GIT_CONFIG_NOSYSTEM = '1'
 process.env.GIT_CONFIG_GLOBAL = '/dev/null'
 
@@ -44,7 +45,7 @@ const branchData = async (repo, ref) => {
   return { ref, oid, previous: upstream }
 }
 
-test('直接提交所选行不夹带其他暂存项和工作区编辑', async t => {
+test('Commit selected lines without including unrelated staged or unstaged edits', async t => {
   const { repo, run, select, write, read, git } = await project(t)
   write('a', 'one\nselected\ntwo\nthree\nkeep\n')
   write('b', 'staged')
@@ -61,14 +62,14 @@ test('直接提交所选行不夹带其他暂存项和工作区编辑', async t 
   assert.equal(git('log', '-1', '--format=%s'), 'part')
 })
 
-test('检出并更新：已跟踪的改动智能保存，未跟踪文件不阻止检出', async t => {
-  const { repo, run, git, remote, write, select, read } = await project(t)
+test('Check out and update a branch while saving tracked edits and retaining untracked files', async t => {
+  const { root, repo, run, git, remote, write, select, read } = await project(t)
   const url = remote('origin')
   git('branch', 'side')
   git('push', '-u', 'origin', 'side')
   write('a', 'incoming')
   git('commit', '-am', 'incoming')
-  git('push', url, 'HEAD:side')
+  advanceRemote(url, root, 'HEAD', 'side')
   write('b', 'draft')
   write('untracked', 'other')
   const side = await branchData(repo, 'refs/heads/side')
@@ -79,14 +80,14 @@ test('检出并更新：已跟踪的改动智能保存，未跟踪文件不阻�
   assert.equal(read('untracked'), 'other')
 })
 
-test('推送预览被远端拒绝后先合并再重新预览，不直接推送', async t => {
-  const { run, git, remote, write } = await project(t)
+test('Merge and refresh the push preview after rejection without automatically pushing', async t => {
+  const { root, run, git, remote, write } = await project(t)
   const url = remote('origin')
   git('push', '-u', 'origin', 'main')
   git('switch', '-c', 'other')
   write('a', 'other')
   git('commit', '-am', 'remote')
-  git('push', url, 'HEAD:main')
+  advanceRemote(url, root, 'HEAD', 'main')
   git('switch', 'main')
   write('b', 'local')
   git('commit', '-am', 'outgoing')
@@ -99,14 +100,14 @@ test('推送预览被远端拒绝后先合并再重新预览，不直接推送',
 })
 
 for (const mode of ['merge', 'rebase']) {
-  test('更新：' + mode + ' 整合分叉，恢复已确认改动并保留无关文件', async t => {
-    const { repo, run, git, write, read, select, remote } = await project(t)
+  test('Update with ' + mode + ' reconciles divergent branches and restores confirmed changes without touching unrelated files', async t => {
+    const { root, repo, run, git, write, read, select, remote } = await project(t)
     const url = remote('origin')
     git('push', '-u', 'origin', 'main')
     git('switch', '-c', 'incoming')
     write('a', 'upstream\n')
     git('commit', '-am', 'upstream')
-    git('push', url, 'HEAD:main')
+    advanceRemote(url, root, 'HEAD', 'main')
     git('switch', 'main')
     write('b', 'local\n')
     git('commit', '-am', 'local')
@@ -126,7 +127,7 @@ for (const mode of ['merge', 'rebase']) {
   })
 }
 
-test('三千条以外的正文和最早一页仍可检索，推送预览分批读取', async t => {
+test('Search commit bodies beyond 3,000 entries and page through history and outgoing commits', async t => {
   const { repo, root, git, remote, run } = await project(t)
   const imports = []
   for (let i = 1; i <= 3050; i++) {
@@ -149,7 +150,7 @@ test('三千条以外的正文和最早一页仍可检索，推送预览分批�
   assert.equal(git('branch', '--show-current'), 'main')
 })
 
-test('已暂存重命名同时标识两个路径，保留原始提交范围', async t => {
+test('Include both paths of a staged rename without changing the commit scope', async t => {
   const { repo, git } = await project(t)
   git('mv', 'a', 'renamed')
   const { files } = await repo.state()
@@ -157,7 +158,7 @@ test('已暂存重命名同时标识两个路径，保留原始提交范围', as
   assert.equal(files.find(f => f.path === 'renamed').renamedFrom, 'a')
 })
 
-test('全历史正文搜索和翻页、任意提交比较与顺序挑选', async t => {
+test('Search and paginate full history, compare arbitrary commits and cherry-pick in order', async t => {
   const { repo, run, git, write } = await project(t)
   git('switch', '-c', 'side')
   write('a', 'changed')
@@ -179,7 +180,7 @@ test('全历史正文搜索和翻页、任意提交比较与顺序挑选', async
   assert.equal(git('log', '-2', '--format=%s'), 'second\nfirst')
 })
 
-test('工作树按登记信息打开；不能移除主树、改动或忽略文件所在目录', async t => {
+test('Open registered worktrees and protect the main worktree and those with changes or ignored files', async t => {
   const { root, git, write } = await project(t)
   const tree = join(root, '..', 'linked')
   git('worktree', 'add', '-b', 'topic', tree)
@@ -204,7 +205,7 @@ test('工作树按登记信息打开；不能移除主树、改动或忽略文�
   await assert.rejects(ws.execute('state', { repoId: other.repoId }))
 })
 
-test('按行回滚仅移除所选行，搁置可单独恢复；外部修改触发变更检查', async t => {
+test('Roll back selected lines, restore the shelf independently and detect external edits', async t => {
   const { repo, run, write, read, select, git } = await project(t)
   const { fingerprint } = await repo.state()
   assert.ok(fingerprint)
@@ -222,7 +223,7 @@ test('按行回滚仅移除所选行，搁置可单独恢复；外部修改触�
   assert.equal(read('a'), 'one\nadded\ntwo\nthree\nkeep\n')
 })
 
-test('取消只作用于同一任务的安全阶段，结束后可重新写入', async t => {
+test('Cancel only safe phases of the selected job and allow writes after it finishes', async t => {
   const { run, repo, remote } = await project(t)
   remote('origin')
   const original = repo.git

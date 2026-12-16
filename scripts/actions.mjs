@@ -22,7 +22,7 @@ async function plan(root) {
       if (err.code !== 'ENOENT') throw err
     })
     if (stat && !(part === 'environment.toml' ? stat.isFile() : stat.isDirectory())) {
-      throw new Error('拒绝修改链接或特殊文件：' + path)
+      throw new Error('Refusing to modify a link or special file: ' + path)
     }
   }
   const content = 'version = 1\nname = ' + JSON.stringify(basename(root)) + '\n\n[setup]\nscript = ""\n\n' + action
@@ -30,7 +30,7 @@ async function plan(root) {
     if (err.code !== 'ENOENT') throw err
   })
   if (existing !== undefined && existing !== content) {
-    throw new Error('已有环境配置，未覆盖：' + path + '\n请在本地环境中手动添加操作：\n' + action)
+    throw new Error('Refusing to overwrite the existing environment configuration: ' + path + '\nAdd this action to your local environment manually:\n' + action)
   }
   return { root, path, content, create: existing === undefined }
 }
@@ -38,7 +38,7 @@ async function plan(root) {
 async function main(args) {
   if (args.length === 1 && args[0] === '--print') return console.log(command)
   if (!args.length || args.some(arg => !arg || arg.startsWith('-'))) {
-    throw new Error('请指定一个或多个可信仓库目录，或用 --print 查看操作命令')
+    throw new Error('Specify one or more trusted repository directories or use --print to show the action command.')
   }
   const roots = new Set()
   for (const arg of args) roots.add((await Repository.open(arg)).root)
@@ -48,7 +48,7 @@ async function main(args) {
       await mkdir(join(item.root, '.codex', 'environments'), { recursive: true })
       await writeFile(item.path, item.content, { flag: 'wx', mode: 0o600 })
     }
-    console.log(item.create ? '已创建' : '已配置', item.path)
+    console.log(item.create ? 'Created' : 'Already configured', item.path)
   }
 }
 

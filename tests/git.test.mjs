@@ -5,6 +5,7 @@ import { chmodSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, wr
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { Repository } from '../plugins/git-dock/git.mjs'
+import { advanceRemote } from './remote.mjs'
 
 process.env.GIT_CONFIG_NOSYSTEM = '1'
 process.env.GIT_CONFIG_GLOBAL = '/dev/null'
@@ -34,7 +35,7 @@ async function run(repo, op, data = {}) {
   return repo.execute(op, { revision: (await repo.state()).revision, ...data })
 }
 
-test('首次提交、特殊路径、未跟踪预览、根提交详情与历史', async t => {
+test('Preview untracked files and inspect the initial commit and history for unusual paths', async t => {
   const { root, git, write } = fixture(t)
   const repo = await Repository.open(root)
   const name = process.platform === 'win32' ? '[a] 中文 &.txt' : ':(glob)* 中文\n.txt'
@@ -55,7 +56,7 @@ test('首次提交、特殊路径、未跟踪预览、根提交详情与历史',
   assert.match((await repo.execute('diff', { path: name, hash: rows[0].hash })).patch, /\+before/)
 })
 
-test('按文件查历史只返回对应提交，跨重命名定位当时路径并支持分页', async t => {
+test('Paginate file history across renames using the path at each commit', async t => {
   const { root, git, write, seed } = fixture(t)
   seed()
   const name = process.platform === 'win32' ? '[a] 中文 &.txt' : ':(glob)* 中文\n.txt'
@@ -81,7 +82,7 @@ test('按文件查历史只返回对应提交，跨重命名定位当时路径�
   }
 })
 
-test('添加到版本控制和取消暂存按字面路径操作，首次提交前也不碰其他文件', async t => {
+test('Stage and unstage literal paths without affecting other files before the first commit', async t => {
   const { root, git, write } = fixture(t)
   const repo = await Repository.open(root)
   const paths = process.platform === 'win32' ? ['[o]ther', '-n &.txt'] : [':(glob)*', '-n\n.txt']
@@ -106,7 +107,7 @@ test('添加到版本控制和取消暂存按字面路径操作，首次提交�
   assert.equal(git('ls-files'), 'other')
 })
 
-test('取消暂存支持修改和删除，拒绝混合版本，保留其他文件的暂存内容', async t => {
+test('Unstage edits and deletions, reject mixed versions and preserve unrelated staged changes', async t => {
   const { root, git, write, seed } = fixture(t)
   seed()
   write('a', 'local')
@@ -125,7 +126,7 @@ test('取消暂存支持修改和删除，拒绝混合版本，保留其他文�
   assert.equal(readFileSync(join(root, 'a'), 'utf8'), 'local')
 })
 
-test('删除先验证全部路径和确认状态，只移动到废纸篓，不改索引也不永久删除', async t => {
+test('Validate all paths and confirmation before moving files to trash without changing the index or deleting permanently', async t => {
   const { root, git, write, seed, dir } = fixture(t)
   seed()
   write('a', 'local')
@@ -153,7 +154,7 @@ test('删除先验证全部路径和确认状态，只移动到废纸篓，不�
   assert.equal(trash.mock.callCount(), 2)
 })
 
-test('只提交勾选项，保持未勾选的暂存版本和工作区内容', async t => {
+test('Commit only selected files and preserve both versions of unselected files', async t => {
   const { root, git, write, seed } = fixture(t)
   seed()
   write('b', 'already staged')
@@ -174,7 +175,7 @@ test('只提交勾选项，保持未勾选的暂存版本和工作区内容', as
   assert.equal(git('show', 'HEAD:new'), 'new')
 })
 
-test('系统文件不能经提交接口写入，整组提交保留外部暂存和已跟踪的修改', async t => {
+test('Exclude system files from commits and preserve externally staged and tracked changes', async t => {
   const { root, git, write, seed } = fixture(t)
   mkdirSync(join(root, 'src'))
   write('src/THUMBS.DB', 'original')
@@ -206,7 +207,7 @@ test('系统文件不能经提交接口写入，整组提交保留外部暂存�
   assert.equal(git('ls-files', '--others', '--exclude-standard'), '.DS_Store')
 })
 
-test('未跟踪系统文件不阻止安全切换，已忽略的系统文件不重新出现在面板中', async t => {
+test('Allow safe switches with untracked system files and keep ignored system files hidden', async t => {
   const { root, git, write, seed } = fixture(t)
   seed()
   git('branch', 'other')
@@ -220,7 +221,7 @@ test('未跟踪系统文件不阻止安全切换，已忽略的系统文件不�
   assert.deepEqual(await repo.execute('ignored'), { paths: ['normal.tmp'], total: 1 })
 })
 
-test('已暂存删除、工作区删除和二进制差异', async t => {
+test('Show staged deletions, working tree deletions and binary diffs', async t => {
   const { root, git, write, seed } = fixture(t)
   seed()
   git('rm', 'a')
@@ -234,7 +235,7 @@ test('已暂存删除、工作区删除和二进制差异', async t => {
   assert.equal(git('status', '--porcelain'), '')
 })
 
-test('拒绝伪造路径、空信息、过时文件及外部切换后的请求', async t => {
+test('Reject forged paths, empty messages, stale files and requests after an external checkout', async t => {
   const { root, git, write, seed } = fixture(t)
   seed()
   write('a', 'old')
@@ -251,7 +252,7 @@ test('拒绝伪造路径、空信息、过时文件及外部切换后的请求',
   assert.equal(git('log', '-1', '--format=%s'), 'init')
 })
 
-test('提交钩子拒绝后，不留下插件新增的暂存状态', async t => {
+test('Leave no extra staged changes after a commit hook rejects the commit', async t => {
   const { root, git, write, seed } = fixture(t)
   seed()
   write('untracked', 'file')
@@ -262,7 +263,7 @@ test('提交钩子拒绝后，不留下插件新增的暂存状态', async t => 
   assert.equal(git('status', '--porcelain'), '?? untracked')
 })
 
-test('创建、切换、标签过滤、合并父节点及首父差异', async t => {
+test('Create and switch branches, filter tags and inspect merge parents and first-parent diffs', async t => {
   const { root, git, write, seed } = fixture(t)
   seed()
   git('tag', 'v1')
@@ -309,7 +310,7 @@ async function switchFixture(t) {
   return { root, git, write, repo, attempt }
 }
 
-test('切换不同提交时保留无关暂存、未暂存和未跟踪变更，不创建储藏', async t => {
+test('Switch commits without stashing unrelated staged, unstaged or untracked changes', async t => {
   const { root, git, write, attempt } = await switchFixture(t)
   write('b', 'index')
   git('add', 'b')
@@ -324,7 +325,7 @@ test('切换不同提交时保留无关暂存、未暂存和未跟踪变更，�
   assert.equal(git('stash', 'list'), '')
 })
 
-test('覆盖冲突先停下，确认后只储藏冲突项，保留无关修改和已有储藏', async t => {
+test('Stop before overwriting changes and stash only confirmed conflicts without disturbing existing stashes', async t => {
   const { root, git, write, repo, attempt } = await switchFixture(t)
   write('b', 'previous')
   git('stash', 'push', '-m', 'older')
@@ -355,7 +356,7 @@ test('覆盖冲突先停下，确认后只储藏冲突项，保留无关修改�
   assert.equal(git('rev-parse', 'stash@{1}'), older)
 })
 
-test('切换时不夹带无关暂存项，目标分支被占用时恢复原工作区和暂存状态', async t => {
+test('Keep unrelated staged changes out of a switch and restore both layers if the target is in use', async t => {
   const { root, git, write, repo, attempt } = await switchFixture(t)
   write('a', 'staged conflict')
   write('b', 'unrelated')
@@ -376,7 +377,7 @@ test('切换时不夹带无关暂存项，目标分支被占用时恢复原工�
   assert.equal(git('show', 'stash:a'), 'staged conflict')
 })
 
-test('智能切换合并不同位置的改动，保留储藏和无关修改', async t => {
+test('Merge non-overlapping edits on smart switch while keeping the stash and unrelated changes', async t => {
   const { root, git, write, repo, attempt } = await switchFixture(t)
   write('a', 'one\ntwo\nthree\nfour\nlocal\n')
   write('b', 'other')
@@ -389,7 +390,7 @@ test('智能切换合并不同位置的改动，保留储藏和无关修改', as
   assert.equal(git('diff', '--name-only', 'stash^1', 'stash'), 'a')
 })
 
-test('智能切换恢复冲突会提示已切换并保留储藏，不自动清理冲突', async t => {
+test('Report a completed switch and retain the stash and conflicts if restoration fails', async t => {
   const { git, write, repo, attempt } = await switchFixture(t)
   write('a', 'local\n')
   const { files } = await repo.state()
@@ -400,7 +401,7 @@ test('智能切换恢复冲突会提示已切换并保留储藏，不自动清�
   assert.ok((await repo.state()).blocked)
 })
 
-test('保护与目标重叠的未暂存删除及忽略文件，不把其他错误当成覆盖冲突', async t => {
+test('Protect unstaged deletions and ignored files without treating unrelated errors as overwrite conflicts', async t => {
   const { root, git, write, attempt } = await switchFixture(t)
   rmSync(join(root, 'a'))
   assert.deepEqual((await attempt()).conflicts, ['a'])
@@ -417,7 +418,7 @@ test('保护与目标重叠的未暂存删除及忽略文件，不把其他错�
   await assert.rejects(attempt({ ref: 'refs/heads/missing' }), /分支不存在/)
 })
 
-test('分支与标签同名时仍按完整引用合并远端快照，显示真实上游并过滤最近记录', async t => {
+test('Merge by full remote ref despite tag collisions, show the upstream and filter recent branches', async t => {
   const { root, git, seed, dir } = fixture(t)
   seed()
   git('remote', 'add', 'team', join(dir, 'offline.git'))
@@ -443,7 +444,7 @@ test('分支与标签同名时仍按完整引用合并远端快照，显示真�
   assert.notEqual(git('rev-parse', 'refs/tags/feature/v1/test'), oid)
 })
 
-test('拒绝当前分支、标签、伪造和过期的合并，保护未提交文件和分离 HEAD', async t => {
+test('Reject invalid or stale merge targets and protect uncommitted changes and detached HEAD', async t => {
   const { root, git, seed, write } = fixture(t)
   seed()
   git('branch', 'topic')
@@ -470,7 +471,7 @@ test('拒绝当前分支、标签、伪造和过期的合并，保护未提交�
   assert.equal(git('rev-parse', 'HEAD'), source.oid)
 })
 
-test('本地裸仓库：首次推送、抓取、快进、远端跟踪及分叉保护', async t => {
+test('Handle first push, fetch, fast-forward, tracking and divergence with a bare remote', async t => {
   const { dir, root, git, write, seed } = fixture(t)
   seed()
   git('init', '--bare', '-b', 'main', join(dir, 'remote.git'))
@@ -515,22 +516,24 @@ async function syncFixture(t) {
   git('init', '--bare', '-b', 'main', remote)
   git('remote', 'add', 'origin', remote)
   git('push', '-u', 'origin', 'main')
-  git('push', remote, 'topic:main')
+  advanceRemote(remote, root, 'topic', 'main')
   const oid = git('rev-parse', 'topic')
   const merge = () => run(repo, 'merge', { ref: 'refs/heads/topic', oid, strategy: 'prompt' })
   const update = options => run(repo, 'update', { strategy: 'prompt', ...options })
   return { ...f, merge, update, oid, remote }
 }
 
-test('更新只抓取上游所在远端；抓取按钮仍获取所有远端', async t => {
+test('Update fetches only the upstream remote while Fetch refreshes all remotes', async t => {
   const { root, git, update, oid, remote } = await syncFixture(t)
   const head = git('rev-parse', 'HEAD')
   const mirror = join(root, '..', 'another.git')
   git('init', '--bare', '-b', 'main', mirror)
   git('remote', 'add', 'another', mirror)
-  git('push', mirror, 'main:main')
+  advanceRemote(mirror, root, 'main', 'main')
   git('remote', 'add', 'offline', join(root, '..', 'offline'))
-  git('push', remote, 'main:refs/heads/feature/new')
+  advanceRemote(remote, root, 'main', 'feature/new')
+  assert.equal(git('rev-parse', 'origin/main'), head)
+  assert.equal(git('branch', '-r', '--list', 'origin/feature/new', 'another/main'), '')
   await update()
   assert.equal(git('rev-parse', 'HEAD'), oid)
   assert.equal(git('rev-parse', 'origin/feature/new'), head)
@@ -541,19 +544,19 @@ test('更新只抓取上游所在远端；抓取按钮仍获取所有远端', as
   assert.equal(git('branch', '--list', 'feature/new'), '')
 })
 
-test('更新不能使用已从远端删除的上游遗留的跟踪引用', async t => {
-  const { git, remote, update } = await syncFixture(t)
+test('Reject stale tracking refs when the upstream branch was deleted', async t => {
+  const { root, git, remote, update } = await syncFixture(t)
   const head = git('rev-parse', 'HEAD')
   git('fetch', 'origin')
   git('--git-dir', remote, 'update-ref', '-d', 'refs/heads/main')
-  git('push', remote, 'topic:refs/heads/other')
+  advanceRemote(remote, root, 'topic', 'other')
   await assert.rejects(update(), /未抓取到当前分支的上游/)
   assert.equal(git('rev-parse', 'origin/other'), git('rev-parse', 'topic'))
   assert.equal(git('rev-parse', 'HEAD'), head)
 })
 
 for (const op of ['update', 'merge']) {
-  test(op + ' 快进保留无关的暂存、工作区、未跟踪和系统文件，不受 merge.ff=false 影响', async t => {
+  test(op + ' fast-forwards despite merge.ff=false and preserves staged, unstaged, untracked and system files', async t => {
     const f = await syncFixture(t)
     const { root, git, write, oid } = f
     git('config', 'merge.ff', 'false')
@@ -574,7 +577,7 @@ for (const op of ['update', 'merge']) {
     assert.match((await f[op]()).notice, /已包含/)
   })
 
-  test(op + ' 阻止重建本地删除、覆盖未跟踪或忽略文件，不擅自储藏', async t => {
+  test(op + ' protects local deletions, untracked and ignored files without automatically stashing', async t => {
     const f = await syncFixture(t)
     const { root, git, write, repo } = f
     const head = git('rev-parse', 'HEAD')
@@ -597,7 +600,7 @@ for (const op of ['update', 'merge']) {
   })
 }
 
-test('分叉时拒绝更新和带暂存项的合并；无关未暂存改动不会进入合并提交', async t => {
+test('Reject divergent updates and staged merges and exclude unrelated unstaged changes from merge commits', async t => {
   const { git, write, merge, update, oid } = await syncFixture(t)
   git('commit', '--allow-empty', '-m', 'local')
   const head = git('rev-parse', 'HEAD')
@@ -616,7 +619,7 @@ test('分叉时拒绝更新和带暂存项的合并；无关未暂存改动不�
   assert.equal(git('stash', 'list'), '')
 })
 
-test('分叉合并不会覆盖 Git 忽略的同名文件', async t => {
+test('Preserve ignored files during divergent merges', async t => {
   const { root, git, write, merge } = await syncFixture(t)
   git('commit', '--allow-empty', '-m', 'local')
   write('.git/info/exclude', '新 文件\n')
@@ -627,7 +630,7 @@ test('分叉合并不会覆盖 Git 忽略的同名文件', async t => {
   assert.equal(readFileSync(join(root, '新 文件'), 'utf8'), 'private')
 })
 
-test('分叉合并检查本地重命名后的删除和忽略文件', async t => {
+test('Check deletions and ignored files after local directory renames during divergent merges', async t => {
   const { root, git, write, seed } = fixture(t)
   seed()
   mkdirSync(join(root, 'old'))
@@ -653,7 +656,7 @@ test('分叉合并检查本地重命名后的删除和忽略文件', async t => 
   assert.equal(readFileSync(join(root, 'new/extra'), 'utf8'), 'private')
 })
 
-test('分叉合并允许来源将干净的已跟踪文件替换为目录', async t => {
+test('Allow a divergent merge to replace a clean tracked file with a directory', async t => {
   const { root, git, write, seed } = fixture(t)
   seed()
   git('switch', '-c', 'topic')
@@ -669,7 +672,7 @@ test('分叉合并允许来源将干净的已跟踪文件替换为目录', async
   assert.equal(git('show', 'HEAD:a/child'), 'incoming')
 })
 
-test('智能更新只备份冲突文件，验证确认、路径和文件版本，再快进并恢复', async t => {
+test('Validate confirmation, paths and file versions before backing up conflicts and restoring after fast-forward', async t => {
   const { root, git, write, repo, update, oid } = await syncFixture(t)
   const head = git('rev-parse', 'HEAD')
   write('a', 'local')
@@ -700,20 +703,20 @@ test('智能更新只备份冲突文件，验证确认、路径和文件版本�
   assert.equal(git('diff', '--name-only', 'stash^1', 'stash'), 'a')
 })
 
-test('智能更新拒绝已移动的上游，不碰工作区和储藏', async t => {
-  const { git, write, repo, update, remote } = await syncFixture(t)
+test('Reject a moved upstream during smart update without touching the working tree or stash', async t => {
+  const { root, git, write, repo, update, remote } = await syncFixture(t)
   write('a', 'local')
   const { oid, ref } = await update()
   const { head, files } = await repo.state()
   const newer = git('commit-tree', 'topic^{tree}', '-p', 'topic', '-m', 'newer')
-  git('push', remote, newer + ':refs/heads/main')
+  advanceRemote(remote, root, newer, 'main')
   await assert.rejects(update({ strategy: 'smart', confirmed: true, ref, oid, files }), /刷新/)
   assert.equal(git('rev-parse', 'HEAD'), head)
   assert.match(git('diff'), /\+local/)
   assert.equal(git('stash', 'list'), '')
 })
 
-test('智能更新未能快进时还原原暂存区，已快进但恢复冲突时保留现场和储藏', async t => {
+test('Restore the index on fast-forward failure and retain conflicts and the stash on restore failure', async t => {
   const { git, write, repo, update } = await syncFixture(t)
   write('a', 'local\n')
   git('add', 'a')
@@ -740,7 +743,7 @@ test('智能更新未能快进时还原原暂存区，已快进但恢复冲突�
   await assert.rejects(update(), /冲突/)
 })
 
-test('未解决冲突不允许部分提交，保留现有合并状态', async t => {
+test('Block partial commits during conflicts and preserve the merge state', async t => {
   const { root, git, write, seed } = fixture(t)
   seed()
   git('switch', '-c', 'side')
@@ -762,7 +765,7 @@ test('未解决冲突不允许部分提交，保留现有合并状态', async t 
   assert.match(git('status', '--porcelain'), /\?\? extra/)
 })
 
-test('并发写操作只有一个能进入，推送地址改变会使确认失效', async t => {
+test('Serialize writes and invalidate push confirmation when the remote URL changes', async t => {
   const { root, git, seed, dir } = fixture(t)
   seed()
   git('remote', 'add', 'origin', join(dir, 'old.git'))
