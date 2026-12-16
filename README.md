@@ -25,11 +25,9 @@
 </p>
 
 <p align="center">
-  <video src="./screenshot/getstarted.mp4" controls muted playsinline preload="metadata" width="100%"></video>
-</p>
-
-<p align="center">
-  <a href="https://raw.githubusercontent.com/kings1990/codex-gitdock/main/screenshot/getstarted.mp4"><strong>▶ Watch the GitDock walkthrough</strong></a> (25 sec, no audio)
+  <a href="./screenshot/getstarted.mp4">
+    <img src="./screenshot/getstarted.gif" width="100%" alt="GitDock demo">
+  </a>
 </p>
 
 ## Install the plugin

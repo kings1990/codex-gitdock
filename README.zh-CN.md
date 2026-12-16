@@ -25,11 +25,9 @@
 </p>
 
 <p align="center">
-  <video src="./screenshot/getstarted_zh.mp4" controls muted playsinline preload="metadata" width="100%"></video>
-</p>
-
-<p align="center">
-  <a href="https://raw.githubusercontent.com/kings1990/codex-gitdock/main/screenshot/getstarted_zh.mp4"><strong>▶ 观看 GitDock 入门演示</strong></a>（28 秒，无声）
+  <a href="./screenshot/getstarted_zh.mp4">
+    <img src="./screenshot/getstarted_zh.gif" width="100%" alt="GitDock 操作演示">
+  </a>
 </p>
 
 ## 安装插件
