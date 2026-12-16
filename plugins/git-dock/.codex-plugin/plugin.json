@@ -1,0 +1,20 @@
+{
+  "name": "git-dock",
+  "version": "0.0.1",
+  "license": "MIT",
+  "description": "Visual Git workspace for Codex",
+  "keywords": ["git", "commit", "diff", "branch", "push", "log"],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "GitDock",
+    "shortDescription": "Review diffs, split commits, and preview pushes in Codex.",
+    "longDescription": "Use the Codex side panel to stage individual lines or entire files, browse commit history, and compare branches. Switch between repositories and worktrees, resolve merge conflicts, and see exactly which commits you’re about to push.",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "defaultPrompt": ["open GitDock"],
+    "brandColor": "#608CFF",
+    "composerIcon": "./ui/mark.svg",
+    "logo": "./ui/mark.svg"
+  }
+}

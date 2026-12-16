@@ -1,0 +1,44 @@
+{
+  "name": "codex-gitdock",
+  "private": true,
+  "version": "0.0.1",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "gitdock": "install/gitdock.mjs"
+  },
+  "files": [
+    "install/gitdock.mjs",
+    "plugins/git-dock/updates.mjs",
+    "plugins/git-dock/versions.mjs"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/legacy-modes": "6.5.5",
+    "@codemirror/merge": "6.13.0",
+    "@codemirror/search": "6.7.3",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "@lezer/highlight": "1.2.5",
+    "diff": "9.0.0",
+    "esbuild": "0.28.2",
+    "jsdom": "26.1.0"
+  },
+  "scripts": {
+    "build:editor": "node scripts/build-editor.mjs",
+    "check:version": "node scripts/version.mjs --check",
+    "release": "node scripts/version.mjs",
+    "postrelease": "npm test && npm run test:dom && npm run dist",
+    "dist": "npm run check:version && node scripts/dist.mjs",
+    "setup:actions": "node scripts/actions.mjs",
+    "test:dom": "node tests/flow.dom.mjs && node tests/flow.dom.mjs --detached",
+    "start": "node plugins/git-dock/launch.mjs",
+    "test": "node --test",
+    "test:upgrade": "node tests/upgrade.mjs",
+    "install:codex": "codex plugin marketplace add . && codex plugin add git-dock@git-dock-local"
+  }
+}
