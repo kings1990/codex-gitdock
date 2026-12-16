@@ -1,4 +1,4 @@
-import { el, icon, button, toolButton, setTip, installTips, createMenu, empty, displayPath, fileCaption, fileGroups, createReviewTree, fileIcon, fileBadge, parsePatch, codeView, bindChangeChecks, createDiffSearch, layout, graphSvg } from './view.mjs'
+import { el, icon, button, toolButton, setTip, installTips, createMenu, empty, displayPath, absolutePath, fileCaption, fileGroups, createReviewTree, fileIcon, fileBadge, parsePatch, codeView, bindChangeChecks, createDiffSearch, layout, graphSvg } from './view.mjs'
 import { t, time, localMessage, initLanguage } from './i18n.mjs'
 import { connect } from './bridge.mjs'
 import { createUpdates } from './updates.mjs'
@@ -95,21 +95,42 @@ $('retryLoad').onclick = () => {
   $('toast').hidden = true
   refresh()
 }
-$('copyError').onclick = async () => {
+
+async function writeClipboard(text) {
   try {
-    await navigator.clipboard.writeText($('toast').firstElementChild.textContent)
-    setTip($('copyError'), t('已复制'))
-  } catch {
+    if ((await request('copyText', { text })).copied) return true
+  } catch {}
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch { return false }
+}
+
+$('copyError').onclick = async () => {
+  const message = $('toast').firstElementChild
+  const text = message.textContent
+  const copied = await writeClipboard(text)
+  if ($('toast').hidden || message.textContent !== text) return
+  if (copied) setTip($('copyError'), t('已复制'))
+  else {
     const range = document.createRange()
-    range.selectNodeContents($('toast').firstElementChild)
+    range.selectNodeContents(message)
     window.getSelection()?.removeAllRanges()
     window.getSelection()?.addRange(range)
   }
 }
 
 async function copyText(text) {
-  try { await navigator.clipboard.writeText(text); notify('已复制') }
-  catch { notify('剪贴板不可用，请手动复制', true) }
+  if (await writeClipboard(text)) return notify('已复制')
+  notify('剪贴板不可用，请手动复制', true)
+  $('copyError').hidden = true
+  const field = el('textarea')
+  field.readOnly = true
+  field.value = text
+  field.setAttribute('aria-label', t('剪贴板不可用，请手动复制'))
+  $('toast').firstElementChild.append(field)
+  field.focus()
+  field.select()
 }
 
 function copy(title, text) {
@@ -656,6 +677,7 @@ function showFileMenu(event, node, file) {
   const writable = !writeLocked() && !file.reason
   const whole = writable && !files.some(f => f.partial)
   const canPark = whole && !!state.head
+  const { root } = state
   const paths = files.map(f => f.path)
   const heading = el('small', 'truncate', batch ? t('{0} 个文件', files.length) : displayPath(file.path))
   heading.title = paths.map(displayPath).join('\n')
@@ -676,7 +698,7 @@ function showFileMenu(event, node, file) {
   item('move', t('移动到变更列表') + '…', 'move', () => organizer.move(files))
   menu.append(el('hr'))
   item('history', t('查看 Git 历史'), 'history', () => selectLogRef('HEAD', true, file.path), true)
-  item('copy', t('复制路径'), 'copy', () => copyText(paths.join('\n')), true)
+  item('copy', t('复制路径'), 'copy', () => copyText(paths.map(path => absolutePath(root, path)).join('\n')), true)
   menu.append(el('hr'))
   const fresh = files.filter(f => f.status === '??' || f.status === '.A')
   const staged = files.filter(f => f.status.endsWith('.') || f.status === '.A')
@@ -1006,7 +1028,7 @@ async function loadDiff(container, path, hash, previousPath, source) {
   label.ondblclick = () => toggle.click()
   const prevFile = toolButton(t('上一个文件'), 'left', () => changeFile(container, -1))
   const nextFile = toolButton(t('下一个文件'), 'right', () => changeFile(container, 1))
-  file.append(fileIcon(path), label, copy(t('复制路径'), path), toggle)
+  file.append(fileIcon(path), label, copy(t('复制路径'), absolutePath(state.root, path)), toggle)
   header.append(file, prevFile, nextFile)
   container.replaceChildren(header, el('div', 'empty', t('正在读取差异…')))
   maximize(container, container.classList.contains('maximized'))
@@ -1866,6 +1888,25 @@ $('hideDetail').onclick = () => {
   pressed($('hideDetail'), showDetail)
   drawLog()
 }
+
+let pressedCheck, resumeProbe
+$('tree').addEventListener('pointerdown', event => {
+  if (event.button === 0 && event.target.matches('input[type=checkbox]')) pressedCheck = event
+})
+function releaseCheck(event) {
+  const press = pressedCheck
+  if (!press || (event.type !== 'blur' && event.pointerId !== press.pointerId)) return
+  // Checkbox activation (click/change) follows pointerup, before the next task.
+  window.setTimeout(() => {
+    if (pressedCheck !== press) return
+    pressedCheck = null
+    resumeProbe?.()
+    resumeProbe = null
+  }, 0)
+}
+for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, releaseCheck, true)
+window.addEventListener('blur', releaseCheck)
+
 let probing = false
 async function probe() {
   const source = state
@@ -1876,6 +1917,7 @@ async function probe() {
     const { changed } = await api('probe', { fingerprint: source.fingerprint })
     if (!changed || state !== source || pendingWrite() || $('dialog').open) return
     const next = await api('state')
+    if (pressedCheck) await new Promise(resolve => { resumeProbe = resolve })
     if (!editor && source === state && !pendingWrite() && !$('dialog').open) {
       if (source.head === next.head && source.branch === next.branch) applyState(next, { source })
       else applyState(next)
@@ -1886,6 +1928,7 @@ async function probe() {
 }
 window.setInterval(probe, 5000)
 window.addEventListener('focus', () => {
+  if (mode === 'work') return probe()
   if (state && !editor && !pendingWrite() && !$('dialog').open) refresh()
 })
 window.addEventListener('beforeunload', event => {

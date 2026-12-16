@@ -2,6 +2,7 @@ import { createInterface } from 'node:readline'
 import { randomBytes } from 'node:crypto'
 import { openPanelWorkspace } from './workspace.mjs'
 import { isWrite } from './git.mjs'
+import { writeClipboard } from './clipboard.mjs'
 import { createUpdater } from './updates.mjs'
 import { icons, panelResource, resource, tools, version } from './panel.mjs'
 
@@ -32,6 +33,10 @@ async function call({ name, arguments: args = {}, _meta: meta }) {
     const { op, data } = args
     if (!data || typeof data !== 'object' || Array.isArray(data) || JSON.stringify(data).length > 2_000_000) {
       throw new Error('无效的面板请求或请求过大。')
+    }
+    if (op === 'copyText') {
+      const copied = await writeClipboard(data.text)
+      return { content: [], _meta: { gitDock: { copied } } }
     }
     if (op === 'pluginUpdate') {
       const install = data.action === 'install'

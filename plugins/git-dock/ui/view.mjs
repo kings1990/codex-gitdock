@@ -123,6 +123,12 @@ const fileIcons = buildFileIcons()
 
 export const displayPath = path => path.replaceAll('\n', '↵').replaceAll('\t', '⇥')
 
+export function absolutePath(root, path) {
+  const sep = root.startsWith('/') ? '/' : '\\'
+  const base = root.endsWith(sep) ? root : root + sep
+  return base + (sep === '/' ? path : path.replaceAll('/', sep))
+}
+
 export function fileCaption(file, byDirectory, byModule = false, label = '') {
   const { path } = file
   const slash = path.lastIndexOf('/')

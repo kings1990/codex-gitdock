@@ -119,8 +119,156 @@ test('Avoid pulling the longer pane back when synchronizing horizontal scrolling
   assert.equal(left.scrollLeft, 50)
 })
 
-test('Retry failed diff reads and cancel only the status bar job after switching repositories', async t => {
+async function openPanel(t, call) {
   const { text } = await panelResource(resource.uri)
+  const { window: w } = new JSDOM(text, {
+    runScripts: 'dangerously',
+    pretendToBeVisual: true,
+    beforeParse(win) {
+      const parent = {
+        async postMessage({ method, id, params }) {
+          const reply = payload => win.dispatchEvent(new win.MessageEvent('message', {
+            source: parent, origin: 'https://host.example', data: { jsonrpc: '2.0', ...payload }
+          }))
+          if (method === 'ui/initialize') reply({ id, result: { hostContext: { locale: 'zh' } } })
+          else if (method === 'ui/notifications/initialized') {
+            reply({ method: 'ui/notifications/tool-result', params: { _meta: { 'git-dock/session': 'example' } } })
+          } else {
+            try { reply({ id, result: { _meta: { gitDock: await call(params.arguments) } } }) }
+            catch (error) { reply({ id, error: { message: error.message } }) }
+          }
+        }
+      }
+      Object.defineProperty(win, 'parent', { value: parent })
+    }
+  })
+  t.after(async () => {
+    // JSDOM queues details toggle events even if the window closes first.
+    await delay(0)
+    w.close()
+  })
+  const $ = id => w.document.getElementById(id)
+  async function wait(check) {
+    for (let i = 0; i < 150 && !check(); i++) await delay(15)
+    assert.ok(check(), String(check))
+  }
+  return { w, $, wait }
+}
+
+test('Copy absolute paths and errors through the panel, falling back to browser and manual copy', async t => {
+  const repo = { id: 0, name: 'demo', root: '/work trees/demo' }
+  const paths = ['目录/文件 名.txt', 'src/<code>.js']
+  const absolute = ['/work trees/demo/目录/文件 名.txt', '/work trees/demo/src/<code>.js']
+  const copies = [], browser = []
+  let available = true, failRefresh = false
+  const { w, $, wait } = await openPanel(t, ({ op, data }) => {
+    if (op === 'state') {
+      if (failRefresh) throw Error('read-error')
+      return {
+        ...repo, repoId: 0, repositories: [repo], revision: 'test', branch: 'main', head: 'abc',
+        files: paths.map(path => ({ path, status: '.M', stamp: path })), remotes: [], lists: [], refs: []
+      }
+    }
+    if (op === 'diff') return { patch: '@@ -1 +1 @@\n-old\n+new\n', layer: 'all' }
+    if (op === 'copyText') {
+      copies.push(data.text)
+      return { copied: available }
+    }
+    throw Error(op)
+  })
+  const copy = () => $('workDiff').querySelector('[aria-label="复制路径"]')
+  await wait(copy)
+  copy().click()
+  await wait(() => $('toast').firstElementChild.textContent === '已复制')
+  assert.deepEqual(copies, [absolute[0]])
+
+  $('tree').querySelector('summary input').click()
+  $('tree').querySelector('.file-row button').dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true }))
+  $('fileMenu').querySelector('[data-action="copy"]').click()
+  await wait(() => copies.length === 2)
+  assert.equal(copies[1], absolute.join('\n'))
+
+  available = false
+  w.navigator.clipboard = { writeText: async text => browser.push(text) }
+  copy().click()
+  await wait(() => browser.length === 1)
+  assert.equal(browser[0], absolute[0])
+  w.navigator.clipboard.writeText = async () => { throw Error('denied') }
+  copy().click()
+  await wait(() => $('toast').querySelector('textarea'))
+  const field = $('toast').querySelector('textarea')
+  assert.ok(field.readOnly && $('copyError').hidden)
+  assert.equal(field.value.slice(field.selectionStart, field.selectionEnd), absolute[0])
+
+  available = true
+  failRefresh = true
+  $('refresh').click()
+  await wait(() => !$('copyError').hidden)
+  $('copyError').click()
+  await wait(() => $('copyError').dataset.tip === '已复制')
+  assert.equal(copies.at(-1), 'read-error')
+  assert.equal($('toast').firstElementChild.textContent, 'read-error')
+})
+
+test('Keep the first checkbox click intact when focus checks for external changes', async t => {
+  const repo = { id: 0, name: 'demo', root: '/demo' }
+  const files = [{ path: 'sample', status: '.M', stamp: '1' }]
+  let reads = 0, probes = 0
+  const { w, $, wait } = await openPanel(t, ({ op, data }) => {
+    if (op === 'state') {
+      reads++
+      return {
+        ...repo, repoId: 0, repositories: [repo], revision: 'test', branch: 'main', head: 'abc',
+        fingerprint: String(files.length), files: [...files], remotes: [], lists: [], refs: []
+      }
+    }
+    if (op === 'probe') {
+      probes++
+      return { changed: data.fingerprint !== String(files.length) }
+    }
+    if (op === 'diff') return { patch: '@@ -1 +1 @@\n-old\n+new\n', layer: 'all' }
+    throw new Error(op)
+  })
+  const checkbox = () => $('tree').querySelector('.file-row input')
+  await wait(checkbox)
+  const box = checkbox()
+  const pointer = type => checkbox().dispatchEvent(new w.MouseEvent(type, { bubbles: true }))
+  pointer('pointerdown')
+  w.dispatchEvent(new w.Event('focus'))
+  await delay(0)
+  assert.ok(box.isConnected)
+  assert.equal(probes, 1)
+  assert.equal(reads, 1)
+  pointer('pointerup')
+  box.click()
+  await delay(0)
+  assert.ok(checkbox().checked)
+  assert.match($('count').textContent, /已选 1 \/ 1/)
+
+  box.click()
+  files.push({ path: 'external', status: '??', stamp: '2' })
+  w.dispatchEvent(new w.Event('focus'))
+  pointer('pointerdown')
+  await delay(0)
+  assert.equal(reads, 2)
+  assert.ok(box.isConnected)
+  pointer('pointerup')
+  box.click()
+  await wait(() => $('total').textContent === '2')
+  assert.ok(checkbox().checked)
+  assert.match($('count').textContent, /已选 1 \/ 2/)
+
+  files.pop()
+  pointer('pointerdown')
+  w.dispatchEvent(new w.Event('focus'))
+  await delay(0)
+  assert.equal($('total').textContent, '2')
+  pointer('pointercancel')
+  await wait(() => $('total').textContent === '1')
+  assert.ok(checkbox().checked)
+})
+
+test('Retry failed diff reads and cancel only the status bar job after switching repositories', async t => {
   const repositories = ['alpha', 'beta'].map((name, id) => ({ id, name, root: '/' + name }))
   const jobs = new Map()
   const cancelled = []
@@ -143,32 +291,7 @@ test('Retry failed diff reads and cancel only the status bar job after switching
     }
     throw new Error(op)
   }
-  const { window: w } = new JSDOM(text, {
-    runScripts: 'dangerously',
-    beforeParse(win) {
-      const parent = {
-        async postMessage({ method, id, params }) {
-          const reply = payload => win.dispatchEvent(new win.MessageEvent('message', {
-            source: parent, origin: 'https://host.example', data: { jsonrpc: '2.0', ...payload }
-          }))
-          if (method === 'ui/initialize') reply({ id, result: { hostContext: { locale: 'zh' } } })
-          else if (method === 'ui/notifications/initialized') {
-            reply({ method: 'ui/notifications/tool-result', params: { _meta: { 'git-dock/session': 'example' } } })
-          } else {
-            try { reply({ id, result: { _meta: { gitDock: await call(params.arguments) } } }) }
-            catch (error) { reply({ id, error: { message: error.message } }) }
-          }
-        }
-      }
-      Object.defineProperty(win, 'parent', { value: parent })
-    }
-  })
-  t.after(() => w.close())
-  const $ = id => w.document.getElementById(id)
-  async function wait(check) {
-    for (let i = 0; i < 150 && !check(); i++) await delay(15)
-    assert.ok(check(), String(check))
-  }
+  const { w, $, wait } = await openPanel(t, call)
   async function select(id) {
     $('repository').value = String(id)
     $('repository').dispatchEvent(new w.Event('change'))

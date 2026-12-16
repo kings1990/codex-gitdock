@@ -82,6 +82,13 @@ test('Forward only tool arguments and threadId, keep credentials out of content 
   assert.equal((await call(ui('0'.repeat(64)))).isError, true)
   assert.equal((await call(ui(key, 'state', null))).isError, true)
   assert.equal((await call(ui(key, 'select', { choice: 0 }))).isError, true)
+  const copy = ui(key, 'copyText', { text: null })
+  assert.match((await call(copy, 'thread-b')).content[0].text, /面板会话无效/)
+  for (const text of [null, ['file'], '', 'path\0file', 'a'.repeat(1_048_577)]) {
+    const invalid = await call(ui(key, 'copyText', { text }))
+    assert.equal(invalid.isError, true)
+    assert.match(invalid.content[0].text, /无效的复制内容/)
+  }
   const check = ui(key, 'pluginUpdate', { action: 'auto' })
   assert.equal((await call(check, 'thread-b')).isError, true)
   assert.equal((await call(check))._meta.gitDock.local, true)

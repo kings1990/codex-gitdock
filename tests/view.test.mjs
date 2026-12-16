@@ -4,7 +4,14 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { JSDOM } from 'jsdom'
-import { codeView, createDiffSearch, fileIcon, fileStatusCode, icon, layout, paired, parsePatch } from '../plugins/git-dock/ui/view.mjs'
+import { absolutePath, codeView, createDiffSearch, fileIcon, fileStatusCode, icon, layout, paired, parsePatch } from '../plugins/git-dock/ui/view.mjs'
+
+test('Join Git paths to native worktree roots without changing literal backslashes on POSIX', () => {
+  assert.equal(absolutePath('/', 'src/a\\b'), '/src/a\\b')
+  assert.equal(absolutePath('C:\\', 'src/main.js'), 'C:\\src\\main.js')
+  assert.equal(absolutePath('D:\\my repo', 'src/main.js'), 'D:\\my repo\\src\\main.js')
+  assert.equal(absolutePath('\\\\host\\share\\repo', 'src/main.js'), '\\\\host\\share\\repo\\src\\main.js')
+})
 
 test('Resolve icons by filename before extension and use a document icon for unknown files', t => {
   const { window } = new JSDOM()

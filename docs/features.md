@@ -94,6 +94,8 @@ Hover over an icon or focus it with Tab to see its tooltip. Press Esc to dismiss
 
 Use the globe in the status bar to switch between English and Simplified Chinese. By default, GitDock uses the Codex locale, then the system’s preferred language, then English. If the host blocks local storage, the choice lasts only for the current tab. Switching languages leaves filenames, changelist names, commit messages, and Git output untouched.
 
+When you copy paths, commit IDs, or error messages, GitDock tries the system clipboard first, then the browser. It uses `pbcopy` on macOS and PowerShell’s `Set-Clipboard` on Windows. On Linux, install `wl-copy` (Wayland) or `xclip` (X11) for system clipboard support. If both methods fail, press **Ctrl+C** (**⌘C** on macOS) to copy the selected text.
+
 ## Repositories and worktrees
 
 GitDock finds the repository root from the directory where Codex starts the MCP server. It stays in the current worktree and never guesses a path from chat messages, project names, or recent activity. Check the path in the status bar and the branch at the top before writing.
@@ -127,7 +129,7 @@ If there are no candidates, open GitDock from a local session in the repository 
 
 Click a filename to preview its diff. Only the checkboxes select files for a commit. Search by path and select files individually or by group. The selection total counts files eligible for a whole-file commit; partially staged and read-only files are counted separately. Focus a filename and use ↑ / ↓ to browse and Space to toggle selection. Move, Shelve, Stash, and Roll back above the tree apply only to checked files matching the filter. Clear the filter to see all checked files.
 
-Choose a unified or side-by-side diff to see line numbers and addition/deletion counts. You can also copy the file path. Previews stop at 3,500 lines or 240,000 characters, whichever comes first. **A whole-file commit still includes the entire file.**
+Choose a unified or side-by-side diff to see line numbers and addition/deletion counts. You can also copy the file’s absolute path. Previews stop at 3,500 lines or 240,000 characters, whichever comes first. **A whole-file commit still includes the entire file.**
 
 **Edit in place.** Click working-tree code or the pencil in the toolbar to edit the full file. Deleted lines in unified view, the left side of a split view, the index, and history are read-only. For partially staged files, choose Unstaged or All changes first. Opening the editor keeps the Git preview’s changed lines, counts, and selections. The diff updates by line as you type. Unsaved edits cannot be selected for commit. Undoing back to the saved text restores the original Git ranges. **⌘S / Ctrl+S** or **Save** writes only to the working tree, without staging or committing.
 
@@ -152,7 +154,8 @@ Right-click a file in **Commit → Changes**, or focus its name and press Shift+
 - **Show Git History** follows the clicked file through HEAD history, using Git’s rename detection. Click a commit to locate the file and its diff. Click × in the path bar or choose a ref on the left to clear the filter.
 - **Add to VCS** stages untracked files without committing. **Unstage** changes only the index. With a mixed selection, each action affects only eligible files and lists the paths before a batch operation.
 - **Delete…** moves files to the system trash after confirmation, without changing the index. Tracked files appear as pending deletions. Unstage staged files first. Already deleted or read-only files are ineligible. GitDock uses the macOS Trash or Linux `gio trash`. On Windows, use File Explorer instead: the panel doesn’t yet support the Recycle Bin. GitDock never falls back to permanent deletion. If a batch stops partway through, check both the worktree and the trash.
-- **Commit Files…** selects the files and focuses the message field without committing. The menu also lets you copy relative paths, organize changelists, roll back, shelve, stash, and refresh.
+- **Copy file path** copies absolute paths in the current worktree, one per line.
+- **Commit Files…** selects the files and focuses the message field without committing. The menu also lets you organize changelists, roll back, shelve, stash, and refresh.
 
 Press Esc or click outside to dismiss the menu. Right-clicking a folder, group heading, or empty space closes the menu without opening the default context menu.
 
