@@ -15,11 +15,12 @@ import { branchWrite, branchWrites, compareWorktree, rebase, selectedBranch } fr
 import { stageLines, workingDiff } from './partial.mjs'
 import { editFile, saveFile } from './editing.mjs'
 import { commit } from './commit.mjs'
-import { branchAction, conflict, conflictAction, historyAction, mayRewrite, pickMany } from './actions.mjs'
+import { generateCommitMessage } from './commit-message.mjs'
+import { branchAction, conflict, conflictAction, historyAction, mayRewrite, pickMany, resetRange } from './actions.mjs'
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const runFile = promisify(execFile)
-const writes = new Set(['commit', 'commitIndex', 'amend', 'undo', 'stageLines', 'commitLines', 'rollbackLines', 'removeWorktree', 'cherryPickMany', 'cherryPick', 'revert', 'restoreFile',
+const writes = new Set(['commit', 'commitIndex', 'amend', 'undo', 'resetSoft', 'stageLines', 'commitLines', 'rollbackLines', 'removeWorktree', 'cherryPickMany', 'cherryPick', 'revert', 'restoreFile',
   'renameBranch', 'deleteBranch', 'trackBranch', 'saveFile', 'resolve', 'continueOperation', 'abortOperation',
   ...branchWrites, 'deleteRemote', 'fetch', 'switch', 'merge', 'update', 'push', 'list', 'addToVcs', 'unstage', 'deleteFiles',
   'shelve', 'rollback', 'stash', 'restore', 'removeShelf'])
@@ -601,7 +602,7 @@ export class Repository {
     if (op === 'stageLines' || op === 'rollbackLines') return stageLines(this, s, data, op === 'rollbackLines')
     if (op === 'cherryPickMany') return pickMany(this, s, data)
     if (op === 'removeWorktree') return removeTree(this, data)
-    if (['undo', 'cherryPick', 'revert', 'restoreFile'].includes(op)) return historyAction(this, s, op, data)
+    if (['undo', 'resetSoft', 'cherryPick', 'revert', 'restoreFile'].includes(op)) return historyAction(this, s, op, data)
     if (['renameBranch', 'deleteBranch', 'trackBranch'].includes(op)) return branchAction(this, s, op, data)
     if (op === 'push') return push(this, s, data)
     if (['addToVcs', 'unstage', 'deleteFiles'].includes(op)) return this.changeFiles(s, op, data)
@@ -684,6 +685,7 @@ export class Repository {
     if (op === 'probe') return this.probe(data.fingerprint)
     if (op === 'state') return this.state()
     if (op === 'diff') return this.diff(data)
+    if (op === 'generateCommitMessage') return generateCommitMessage(this, data)
     if (op === 'editFile') return editFile(this, await this.state({ includeRecent: false }), data)
     if (op === 'log') return this.log(data)
     if (op === 'detail') return this.detail(data.hash)
@@ -696,6 +698,10 @@ export class Repository {
     if (op === 'saved') return saved(this, data)
     if (op === 'preview') return preview(this, data)
     if (op === 'compare') return compare(this, data)
+    if (op === 'resetPreview') {
+      const range = await resetRange(this, await this.state({ includeRecent: false }), data)
+      return compare(this, range)
+    }
     if (op === 'compareWorktree') return compareWorktree(this, data)
     if (op === 'rangeDiff') return rangeDiff(this, data)
     if (op === 'rangeLog') return rangeLog(this, data)

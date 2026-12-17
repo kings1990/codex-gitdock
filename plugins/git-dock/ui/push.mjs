@@ -1,6 +1,118 @@
 import { t, localMessage } from './i18n.mjs'
 import { button, el, toolButton, displayPath, createReviewTree, fileIcon, parsePatch, codeView } from './view.mjs'
 
+function pushMatch(name, query) {
+  const text = name.toLowerCase()
+  const start = text.indexOf(query)
+  if (start >= 0) return [[start, start + query.length]]
+  const ranges = []
+  let end = 0
+  for (const char of query) {
+    const index = text.indexOf(char, end)
+    if (index < 0) return
+    if (ranges.length && index === end) ranges.at(-1)[1] += char.length
+    else ranges.push([index, index + char.length])
+    end = index + char.length
+  }
+  return ranges
+}
+
+export function pushTargetField(input, refs, remote, reset) {
+  const prefix = remote + '/'
+  const branches = refs.filter(r => r.type === 'remotes' && r.name.startsWith(prefix))
+    .map(r => r.name.slice(prefix.length)).filter(name => name !== 'HEAD')
+  const field = el('div', 'push-target grow')
+  const list = el('div', 'push-suggestions scroll')
+  list.id = 'pushSuggestions'
+  list.setAttribute('role', 'listbox')
+  list.setAttribute('aria-label', t('目标分支'))
+  input.autocomplete = 'off'
+  input.spellcheck = false
+  input.setAttribute('role', 'combobox')
+  input.setAttribute('aria-autocomplete', 'list')
+  input.setAttribute('aria-controls', list.id)
+  field.append(input, list)
+  let active
+
+  function close() {
+    active = null
+    list.hidden = true
+    list.replaceChildren()
+    input.setAttribute('aria-expanded', 'false')
+    input.removeAttribute('aria-activedescendant')
+  }
+
+  function highlight(option) {
+    active?.setAttribute('aria-selected', 'false')
+    active = option
+    active.setAttribute('aria-selected', 'true')
+    input.setAttribute('aria-activedescendant', active.id)
+    active.scrollIntoView?.({ block: 'nearest' })
+  }
+
+  function suggest() {
+    close()
+    const query = input.value.trim().toLowerCase()
+    if (!query) return
+    const starts = [], contains = [], fuzzy = []
+    const limit = 100
+    for (const name of branches) {
+      const ranges = pushMatch(name, query)
+      if (!ranges) continue
+      const group = ranges.length > 1 ? fuzzy : ranges[0][0] ? contains : starts
+      if (group.length < limit) group.push({ name, ranges })
+      if (starts.length === limit) break
+    }
+    for (const { name, ranges } of starts.concat(contains, fuzzy).slice(0, limit)) {
+      const option = el('div', 'truncate')
+      option.id = 'pushOption' + list.childElementCount
+      option.title = name
+      option.setAttribute('role', 'option')
+      let end = 0
+      for (const [from, to] of ranges) {
+        option.append(name.slice(end, from), el('mark', '', name.slice(from, to)))
+        end = to
+      }
+      option.append(name.slice(end))
+      option.onclick = () => {
+        input.value = name
+        close()
+        reset()
+      }
+      list.append(option)
+    }
+    if (!list.childElementCount) return
+    list.hidden = false
+    input.setAttribute('aria-expanded', 'true')
+    highlight(list.firstElementChild)
+  }
+
+  list.onmousedown = event => event.preventDefault()
+  input.onblur = close
+  function onInput(event) {
+    reset({ typing: true, composing: event.isComposing })
+    if (event.isComposing) close()
+    else suggest()
+  }
+  input.addEventListener('input', onInput)
+  input.addEventListener('compositionend', onInput)
+  input.onkeydown = event => {
+    if (event.isComposing) return
+    const { key } = event
+    if (!active && key === 'ArrowDown') suggest()
+    else if (!active) return
+    else if (key === 'ArrowDown') highlight(active.nextElementSibling || list.firstElementChild)
+    else if (key === 'ArrowUp') highlight(active.previousElementSibling || list.lastElementChild)
+    else if (key === 'Enter') active.click()
+    else if (key === 'Escape') close()
+    else return
+    event.preventDefault()
+    event.stopPropagation()
+  }
+  close()
+  return field
+}
+
 async function pushDiff(review, node, path, scope, read) {
   const viewer = el('div', 'push-diff')
   const header = el('div', 'diff-header')

@@ -259,24 +259,73 @@ export function createActivity({ request, modal, notify }) {
 
 export function conflictBlocks(text) {
   const blocks = []
-  const pattern = /^(<{7,})[^\n]*\n([\s\S]*?)^={7,}[ \t]*\n([\s\S]*?)^>{7,}[^\n]*(?:\n|$)/gm
-  for (const m of text.matchAll(pattern)) {
-    const left = m[2].split(/^\|{7,}[^\n]*\n/m)[0]
-    blocks.push({ start: m.index, end: m.index + m[0].length, left, right: m[3] })
+  const markers = /^(<{7,}|\|{7,}|={7,}|>{7,})(?:[ \t][^\r\n]*)?(?:\r?\n|$)/gm
+  let block
+  for (const match of text.matchAll(markers)) {
+    const [line, marker] = match
+    const start = match.index, end = start + line.length
+    if (marker[0] === '<') {
+      block = { start, width: marker.length, left: end }
+    } else if (!block || marker.length !== block.width) {
+      block = null
+    } else if (marker[0] === '|' && !block.base && !block.right) {
+      block.base = start
+    } else if (marker[0] === '=' && !block.right && line.trimEnd() === marker) {
+      block.middle = start
+      block.right = end
+    } else {
+      if (marker[0] === '>' && block.right) {
+        blocks.push({ start: block.start, end, left: text.slice(block.left, block.base ?? block.middle),
+          right: text.slice(block.right, start) })
+      }
+      block = null
+    }
   }
   return blocks
 }
 
-export function mergeControls(result, ours, theirs, save) {
-  const box = el('div', 'merge-tools')
+export function hasConflictMarkers(text) {
+  return /^(<{7,}|\|{7,}|={7,}|>{7,})(?:[ \t]|$)/m.test(text)
+}
+
+export function mergeControls(result, left, right, save) {
+  const navigation = el('div', 'row merge-tools')
   const count = el('span', 'hint')
-  const preview = el('pre', 'merge-preview scroll')
-  let index = 0, blocks
+  count.setAttribute('aria-live', 'polite')
+  let index = 0, blocks = []
   function action(id, label, run) {
     const node = button(label, null, run, label)
     node.id = id
-    box.append(node)
     return node
+  }
+  const previous = action('previousBlock', t('上一处'), () => move(-1))
+  const next = action('nextBlock', t('下一处'), () => move(1))
+  const acceptLeft = action('acceptLeft', t('接受左侧 →'), () => accept('left'))
+  const acceptRight = action('acceptRight', t('← 接受右侧'), () => accept('right'))
+  navigation.append(previous, count, next)
+
+  function scrollToLine(node, text, offset) {
+    node.scrollTop = Math.max(0, (text.slice(0, offset).split('\n').length - 3) * 20)
+  }
+  function highlight(node, part) {
+    const text = node.textContent
+    if (part && node.firstElementChild?.textContent === part) return
+    const start = part ? text.indexOf(part) : -1
+    if (start < 0 || text.lastIndexOf(part) !== start) {
+      if (node.childElementCount) node.textContent = text
+      return
+    }
+    node.replaceChildren(text.slice(0, start), el('mark', '', part), text.slice(start + part.length))
+    scrollToLine(node, text, start)
+  }
+  function render() {
+    index = Math.max(0, Math.min(index, blocks.length - 1))
+    const block = blocks[index]
+    count.textContent = block ? index + 1 + ' / ' + blocks.length :
+      hasConflictMarkers(result.value) ? t('请检查合并结果并移除冲突标记。') : t('没有剩余冲突块')
+    previous.disabled = next.disabled = acceptLeft.disabled = acceptRight.disabled = !block
+    highlight(left, block?.left)
+    highlight(right, block?.right)
   }
   function move(step) {
     index = (index + step + blocks.length) % blocks.length
@@ -284,7 +333,7 @@ export function mergeControls(result, ours, theirs, save) {
     const { start, end } = blocks[index]
     result.focus()
     result.setSelectionRange(start, end)
-    result.scrollTop = result.value.slice(0, start).split('\n').length * 20 - 50
+    scrollToLine(result, result.value, start)
   }
   function accept(side) {
     const block = blocks[index]
@@ -292,26 +341,20 @@ export function mergeControls(result, ours, theirs, save) {
     result.oninput()
     if (blocks.length) move(0)
   }
-  action('previousBlock', t('上一处'), () => move(-1))
-  box.append(count)
-  action('nextBlock', t('下一处'), () => move(1))
-  action('acceptLeft', t('接受：{0}', ours), () => accept('left'))
-  action('acceptRight', t('接受：{0}', theirs), () => accept('right'))
-  box.append(preview)
-  function render() {
+  function refresh(editing) {
+    navigation.hidden = acceptLeft.hidden = acceptRight.hidden = !editing
+    blocks = editing ? conflictBlocks(result.value) : []
+    render()
+    scrollToLine(result, result.value, blocks[index]?.start || 0)
+  }
+  result.oninput = () => {
+    save()
     blocks = conflictBlocks(result.value)
-    index = Math.max(0, Math.min(index, blocks.length - 1))
-    count.textContent = blocks.length ? index + 1 + ' / ' + blocks.length : t('没有剩余冲突块')
-    for (const node of box.querySelectorAll('button')) node.disabled = !blocks.length
-    preview.hidden = !blocks.length
-    const block = blocks[index]
-    if (block) preview.replaceChildren(el('span', 'negative', block.left), el('span', 'positive', block.right))
+    render()
   }
-  result.oninput = () => { save(); render() }
-  result.onclick = () => {
+  result.onclick = result.onkeyup = () => {
     const i = blocks.findIndex(b => b.start <= result.selectionStart && result.selectionStart < b.end)
-    if (i >= 0) { index = i; render() }
+    if (i >= 0 && i !== index) { index = i; render() }
   }
-  render()
-  return box
+  return { navigation, acceptLeft, acceptRight, refresh }
 }

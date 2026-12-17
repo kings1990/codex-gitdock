@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { setTimeout as delay } from 'node:timers/promises'
 import { panelResource, resource } from '../plugins/git-dock/panel.mjs'
-import { createActivity } from '../plugins/git-dock/ui/extras.mjs'
+import { conflictBlocks, createActivity } from '../plugins/git-dock/ui/extras.mjs'
 import { codeView, parsePatch, createDiffSearch, createReviewTree } from '../plugins/git-dock/ui/view.mjs'
 
 function panel(t, html = '') {
@@ -119,12 +119,13 @@ test('Avoid pulling the longer pane back when synchronizing horizontal scrolling
   assert.equal(left.scrollLeft, 50)
 })
 
-async function openPanel(t, call, { raw = false, session = 'example' } = {}) {
+async function openPanel(t, call, { raw = false, session = 'example', storage } = {}) {
   const { text } = await panelResource(resource.uri)
   const { window: w } = new JSDOM(text, {
     runScripts: 'dangerously',
     pretendToBeVisual: true,
     beforeParse(win) {
+      if (storage) Object.defineProperty(win, 'localStorage', { value: storage })
       const parent = {
         async postMessage({ method, id, params }) {
           const reply = payload => win.dispatchEvent(new win.MessageEvent('message', {
@@ -163,6 +164,206 @@ const expired = {
 }
 const authorized = session => ({ _meta: { 'git-dock/session': session } })
 const panelResult = gitDock => ({ _meta: { gitDock } })
+
+test('Restore commit drafts by worktree and branch without an opt-in after reopening', async t => {
+  const { window } = new JSDOM('', { url: 'https://panel.example/' })
+  t.after(() => window.close())
+  const storage = window.localStorage
+  async function reopen(root, branch) {
+    const repo = { id: 0, name: 'demo', root }
+    const { w, $, wait } = await openPanel(t, () => ({
+      ...repo, repoId: 0, repositories: [repo], revision: 'test', branch, head: 'abc',
+      files: [], remotes: [], lists: [], refs: []
+    }), { storage })
+    await wait(() => $('branch').textContent === branch)
+    return { message: $('message'), edit(value) {
+      $('message').value = value
+      $('message').dispatchEvent(new w.Event('input'))
+    } }
+  }
+  const first = await reopen('/demo', 'main')
+  first.edit('work in progress')
+  assert.equal((await reopen('/demo', 'topic')).message.value, '')
+  assert.equal((await reopen('/other', 'main')).message.value, '')
+  const restored = await reopen('/demo', 'main')
+  assert.equal(restored.message.value, 'work in progress')
+  restored.edit('')
+  assert.equal((await reopen('/demo', 'main')).message.value, '')
+})
+
+test('Generate editable messages in the background, protecting drafts and rejecting stale replies', async t => {
+  const repositories = [{ id: 0, root: '/sample', name: 'sample' }]
+  const calls = []
+  const { w, $, wait } = await openPanel(t, ({ op, data }) => {
+    if (op === 'state') return {
+      ...repositories[0], repositories, repoId: 0, revision: 'rev', branch: 'main', head: 'head',
+      files: ['one', 'two'].map(path => ({ path, status: '.M', stamp: path })), lists: [], refs: [], remotes: []
+    }
+    if (op === 'diff') return { patch: '', layer: 'all' }
+    if (op === 'generateCommitMessage') return new Promise((resolve, reject) => calls.push({ data, resolve, reject }))
+    throw new Error(op)
+  })
+  w.HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  w.HTMLDialogElement.prototype.close = function () { this.open = false }
+  await wait(() => $('tree').querySelector('input'))
+  const generate = $('generateMessage'), message = $('message')
+  const check = name => $('tree').querySelector('input[aria-label$=" ' + name + '"]').click()
+  assert.ok(generate.disabled)
+  check('one')
+  generate.click()
+  assert.ok($('dialog').open && $('body').textContent.includes('one'))
+  assert.equal(calls.length, 0)
+  $('cancel').click()
+  generate.click()
+  $('ok').click()
+  await wait(() => calls.length === 1)
+  const { data } = calls[0]
+  assert.ok(data.confirmed && data.revision === 'rev' && data.locale === 'zh-CN')
+  assert.deepEqual(Array.from(data.files, f => f.path), ['one'])
+  assert.ok(generate.disabled && !$('refresh').disabled && !$('dialog').open)
+  calls[0].resolve({ message: 'fix: 修复问题' })
+  await wait(() => message.value === 'fix: 修复问题')
+  assert.equal($('commit').disabled, false)
+
+  $('language').value = 'en'
+  $('language').onchange()
+  generate.click()
+  await wait(() => calls.length === 2)
+  assert.equal(calls[1].data.locale, 'en')
+  assert.ok(!JSON.stringify(calls[1].data).includes(message.value))
+  message.value = 'my draft'
+  message.oninput()
+  calls[1].resolve({ message: 'fix: proposed subject' })
+  await wait(() => !$('messageSuggestion').hidden)
+  assert.equal(message.value, 'my draft')
+  $('applySuggestion').click()
+  assert.equal(message.value, 'fix: proposed subject')
+
+  generate.click()
+  await wait(() => calls.length === 3)
+  check('two')
+  calls[2].resolve({ message: 'fix: stale' })
+  await delay(10)
+  assert.equal(message.value, 'fix: proposed subject')
+  assert.ok($('messageSuggestion').hidden)
+  $('filter').value = 'one'
+  $('filter').oninput()
+  generate.click()
+  assert.ok($('dialog').open && $('body').textContent.includes('two'))
+  $('ok').click()
+  await wait(() => calls.length === 4)
+  calls[3].reject(new Error('generation failed'))
+  await wait(() => $('toast').textContent.includes('generation failed'))
+  assert.ok(!generate.disabled && !$('commit').disabled)
+  assert.equal(message.value, 'fix: proposed subject')
+})
+
+test('Keep inline amendment separate from drafts, stale loads and filtered selections', async t => {
+  const repositories = [{ id: 0, root: '/sample', name: 'sample' }]
+  const requests = [], writes = []
+  let head = 'abc'
+  const { w, $, wait } = await openPanel(t, ({ op, data }) => {
+    if (op === 'state') return {
+      ...repositories[0], repositories, repoId: 0, revision: head, branch: 'main', head,
+      files: ['one', 'two'].map(path => ({ path, status: '.M', stamp: path })), lists: [], refs: [], remotes: []
+    }
+    if (op === 'diff') return { patch: '', layer: 'all' }
+    if (op === 'detail') return new Promise(resolve => requests.push(resolve))
+    if (op === 'amend') {
+      writes.push(data)
+      throw new Error('hook-rejected')
+    }
+    if (op === 'job') return { commands: [] }
+    throw new Error(op)
+  })
+  w.HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  w.HTMLDialogElement.prototype.close = function () { this.open = false }
+  const amend = $('amendQuick')
+  await wait(() => $('tree').querySelector('input'))
+  $('tree').querySelector('[aria-label="选择 one"]').click()
+  $('message').value = 'normal'
+  $('message').oninput()
+  amend.click()
+  await wait(() => requests.length === 1)
+  assert.ok($('commit').disabled)
+  amend.click()
+  amend.click()
+  await wait(() => requests.length === 2)
+  requests[1]({ message: 'latest', files: [] })
+  await wait(() => $('message').value === 'latest')
+  requests[0]({ message: 'obsolete', files: [] })
+  await delay(0)
+  assert.equal($('message').value, 'latest')
+  $('filter').value = 'two'
+  $('filter').oninput()
+  $('commit').click()
+  assert.ok($('dialog').open && $('body').textContent.includes('one'))
+  assert.equal(writes.length, 0)
+  $('ok').click()
+  await wait(() => $('toast').textContent.includes('hook-rejected') && !amend.disabled)
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].message, 'latest')
+  assert.deepEqual(Array.from(writes[0].files, f => f.path), ['one'])
+  assert.equal($('message').value, 'normal')
+  amend.click()
+  await wait(() => requests.length === 3)
+  requests[2]({ message: 'original', files: [] })
+  await wait(() => $('message').value === 'latest')
+  head = 'def'
+  $('refresh').click()
+  await wait(() => !amend.checked && !$('refresh').disabled)
+  assert.equal($('message').value, 'normal')
+})
+
+test('Accepting a conflict cannot consume an adjacent block with a partially edited marker', () => {
+  const edited = '<<<<<<< HEAD\nleft\nmiddle\n'
+  const block = '<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feature'
+  const text = edited + block
+  assert.deepEqual(conflictBlocks(text), [{ start: edited.length, end: text.length, left: 'ours\n', right: 'theirs\n' }])
+  assert.deepEqual(conflictBlocks(block.replace('=======', '========')), [])
+})
+
+test('Resolve multiple conflict blocks inline and require a whole side for a binary conflict', async t => {
+  const repositories = [{ id: 0, root: '/sample', name: 'sample' }]
+  const block = '<<<<<<< HEAD\nleft\n||||||| base\nold\n=======\nright\n>>>>>>> topic\n'
+  const { w, $, wait } = await openPanel(t, ({ op, data }) => {
+    if (op === 'state') return {
+      ...repositories[0], repositories, repoId: 0, revision: 'a', branch: 'main', head: 'abc',
+      blocked: 'conflict', operation: 'rebase-merge', operationToken: 'id',
+      files: ['a', 'b'].map(path => ({ path, status: 'UU', conflict: true, reason: '合并冲突', stamp: path })),
+      lists: [], refs: [], remotes: []
+    }
+    if (op === 'conflict') return data.path === 'a'
+      ? { ours: 'left\nmiddle\nleft\n', theirs: 'right\nmiddle\nright\n', base: 'old', work: block + 'middle\n' + block }
+      : { ours: '', theirs: null, base: '', binary: true, work: '' }
+    throw new Error(op)
+  })
+  w.HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  w.HTMLDialogElement.prototype.close = function () { this.open = false }
+  await wait(() => $('resolveConflicts'))
+  $('resolveConflicts').click()
+  await wait(() => $('nextBlock'))
+  assert.match($('body').textContent, /新基线及已重放提交/)
+  $('nextBlock').click()
+  $('acceptRight').click()
+  assert.equal($('mergedText').value, block + 'middle\nright\n')
+  assert.ok($('ok').disabled)
+  $('acceptLeft').click()
+  assert.equal($('mergedText').value, 'left\nmiddle\nright\n')
+  assert.ok(!$('ok').disabled)
+  $('mergedText').value = '||||||| base\nleft\n'
+  $('mergedText').oninput()
+  assert.ok($('ok').disabled)
+  assert.match($('body').textContent, /冲突标记/)
+  $('conflictPath').value = 'b'
+  $('conflictPath').onchange()
+  await wait(() => $('resolution') && !$('resolution').querySelector('option[value=edit]'))
+  assert.ok($('ok').disabled)
+  $('resolution').value = 'theirs'
+  $('resolution').onchange()
+  assert.ok(!$('ok').disabled)
+  assert.match($('body').textContent, /删除/)
+})
 
 test('Retry an expired panel only once, then let the user reconnect with a fresh credential', async t => {
   const old = '1'.repeat(64), fresh = '9af3'.repeat(16)
@@ -276,7 +477,6 @@ test('Recover an open panel after a service restart without replaying a commit',
   }, { raw: true })
   await wait(() => $('tree').querySelector('.file-row input'))
   $('tree').querySelector('.file-row input').click()
-  $('quick').checked = true
   $('message').value = 'keep draft'
   $('message').dispatchEvent(new w.Event('input'))
   $('commit').click()
@@ -398,6 +598,211 @@ test('Keep the first checkbox click intact when focus checks for external change
   pointer('pointercancel')
   await wait(() => $('total').textContent === '1')
   assert.ok(checkbox().checked)
+})
+
+test('Complete push targets on the configured remote and auto-preview only the latest selection', async t => {
+  const repositories = [{ id: 0, name: 'sample', root: '/sample' }]
+  const checks = []
+  const first = 'feature/v2.130.0/OMS-9661', second = 'feature/v2.130.0/OMS-9691'
+  const refs = [
+    ['remotes', 'fork/' + first], ['remotes', 'fork/' + second], ['remotes', 'origin/OMS-9692'],
+    ['remotes', 'fork2/OMS-9693'], ['heads', 'fork/OMS-9694'], ['tags', 'fork/OMS-9695']
+  ].map(([type, name]) => ({ type, name, ref: 'refs/' + type + '/' + name }))
+  const { w, $, wait } = await openPanel(t, ({ op, data }) => {
+    if (op === 'state') return {
+      ...repositories[0], repositories, repoId: 0, revision: 'test', branch: 'main', head: 'abc',
+      remotes: [{ name: 'origin' }, { name: 'fork', target: '/fork.git' }], pushRemote: 'fork', pushTarget: 'main',
+      files: [], lists: [], refs
+    }
+    if (op === 'pushPreview') return new Promise((resolve, reject) => {
+      checks.push({ route: data.remote + '/' + data.target, resolve, reject })
+    })
+    if (op === 'job') return { commands: [] }
+    throw new Error(op)
+  })
+  w.HTMLDialogElement.prototype.showModal = w.HTMLDialogElement.prototype.show = function () { this.open = true }
+  w.HTMLDialogElement.prototype.close = function () { this.open = false }
+  const type = value => {
+    $('pushTarget').value = value
+    $('pushTarget').dispatchEvent(new w.Event('input'))
+  }
+  const result = { base: '', tip: 'abc', count: 1, commits: [{ hash: 'abc', subject: 'change' }], files: [] }
+  await wait(() => !$('push').disabled)
+  $('push').click()
+  await wait(() => checks.length === 1)
+  assert.ok($('ok').disabled && !$('retryPush'))
+  assert.equal($('pushRemote').textContent, 'fork')
+  assert.ok(!$('pushRemote').matches('select, input, button'))
+  assert.match($('body').textContent, /\/fork\.git/)
+  const target = $('pushTarget')
+  const key = key => target.dispatchEvent(new w.KeyboardEvent('keydown', { key, bubbles: true }))
+  const options = () => [...$('body').querySelectorAll('[role=option]')]
+  target.focus()
+  type('oms-96')
+  assert.deepEqual(options().map(o => o.textContent), [first, second])
+  assert.equal(options()[0].querySelector('mark').textContent, 'OMS-96')
+  assert.equal(target.getAttribute('aria-expanded'), 'true')
+  key('Escape')
+  assert.ok($('dialog').open)
+  assert.equal(target.getAttribute('aria-expanded'), 'false')
+  assert.equal(target.value, 'oms-96')
+  type('oms96')
+  key('ArrowDown')
+  key('Enter')
+  assert.equal(target.value, second)
+  assert.equal(w.document.activeElement, target)
+  assert.equal(target.getAttribute('aria-expanded'), 'false')
+  assert.ok($('ok').disabled)
+  await wait(() => checks.length === 2)
+  checks[1].reject(new Error('offline'))
+  await wait(() => $('retryPush'))
+  assert.match($('body').textContent, /offline/)
+  assert.equal($('push').dataset.state, 'failed')
+  assert.ok($('ok').disabled && !$('retryUpdate'))
+  $('retryPush').click()
+  await wait(() => checks.length === 3)
+  assert.ok(!$('retryPush') && $('ok').disabled)
+  checks[2].resolve(result)
+  await wait(() => !$('ok').disabled)
+  checks[0].reject(new Error('obsolete'))
+  await wait(() => $('elapsed').hidden)
+  assert.ok(!$('retryPush') && !$('ok').disabled)
+  assert.equal($('push').dataset.state, 'ready')
+  assert.ok($('body').querySelector('.push-route').textContent.includes('fork/' + second))
+
+  $('pushTarget').focus()
+  type('feature')
+  assert.ok($('ok').disabled && !$('body').querySelector('.push-review'))
+  assert.equal(options().length, 2)
+  target.blur()
+  assert.equal(target.getAttribute('aria-expanded'), 'false')
+  target.focus()
+  type('feature/new')
+  assert.equal(target.getAttribute('aria-expanded'), 'false')
+  await wait(() => checks.length === 4)
+  assert.deepEqual(checks.map(c => c.route), ['fork/main', 'fork/' + second, 'fork/' + second, 'fork/feature/new'])
+  assert.equal(w.document.activeElement, $('pushTarget'))
+  type('  ')
+  checks[3].resolve(result)
+  await wait(() => $('elapsed').hidden)
+  assert.ok($('ok').disabled && !$('body').querySelector('.push-review'))
+  target.value = '9661'
+  target.dispatchEvent(new w.InputEvent('input', { isComposing: true }))
+  assert.equal(target.getAttribute('aria-expanded'), 'false')
+  target.dispatchEvent(new w.CompositionEvent('compositionend'))
+  options()[0].click()
+  assert.equal(target.value, first)
+  await wait(() => checks.length === 5)
+  assert.equal(checks[4].route, 'fork/' + first)
+  $('back').click()
+  assert.equal($('push').dataset.state, 'checking')
+  $('push').click()
+  assert.equal($('pushTarget').value, first)
+  assert.ok($('ok').disabled)
+  $('cancel').click()
+  checks[4].resolve(result)
+  await wait(() => $('push').dataset.state === 'ready')
+  assert.ok(!$('dialog').open)
+  assert.equal($('push').getAttribute('aria-label'), $('push').dataset.tip)
+  assert.ok($('push').dataset.tip.includes('fork/' + first))
+  $('push').click()
+  await wait(() => !$('ok').disabled)
+  assert.equal($('pushTarget').value, first)
+  type('cancelled')
+  $('back').click()
+  await delay(400)
+  assert.equal(checks.length, 5)
+  assert.ok(!$('dialog').open)
+
+  $('push').click()
+  await wait(() => !$('ok').disabled)
+  type('discarded')
+  await wait(() => checks.length === 6)
+  $('dismissPush').click()
+  assert.equal($('push').dataset.state, undefined)
+  $('push').click()
+  await wait(() => checks.length === 7)
+  assert.equal(checks[6].route, 'fork/main')
+  checks[5].resolve(result)
+  await delay(0)
+  assert.equal($('push').dataset.state, 'checking')
+  $('back').click()
+  $('push').click()
+  checks[6].resolve({ ...result, commits: [], count: 0 })
+  await wait(() => $('body').textContent.includes('没有待推送的提交'))
+  assert.equal(checks.length, 7)
+  assert.equal($('push').dataset.state, undefined)
+})
+
+test('Reopen a rejected push from the toolbar and require a new review after updating', async t => {
+  const repositories = [{ id: 0, name: 'sample', root: '/sample' }]
+  let revision = 1, branch = 'main', checks = 0, pushes = 0
+  const { w, $, wait } = await openPanel(t, ({ op, data }) => {
+    if (op === 'state') return {
+      ...repositories[0], repositories, repoId: 0, revision: String(revision), branch, head: 'abc',
+      remotes: [{ name: 'origin' }], remote: 'origin', target: 'main', upstream: 'origin/main',
+      pushRemote: 'origin', pushTarget: 'main', files: [], lists: [], refs: []
+    }
+    if (op === 'pushPreview') {
+      checks++
+      if (data.target !== 'main') throw new Error('目标包含本地没有的提交，请先抓取并整合，不能强推。')
+      const commits = revision > 2 ? [] : [{ hash: 'abc', subject: 'change' }]
+      return { base: 'old', tip: 'abc', count: commits.length, commits, files: [] }
+    }
+    if (op === 'push') {
+      pushes++
+      throw new Error('rejected: non-fast-forward')
+    }
+    if (op === 'update') {
+      revision++
+      return { notice: 'updated' }
+    }
+    if (op === 'job') return { commands: [] }
+    throw new Error(op)
+  })
+  w.HTMLDialogElement.prototype.showModal = w.HTMLDialogElement.prototype.show = function () { this.open = true }
+  w.HTMLDialogElement.prototype.close = function () { this.open = false }
+  const status = () => $('push').dataset.state
+  await wait(() => !$('push').disabled)
+  $('push').click()
+  await wait(() => !$('ok').disabled)
+  $('ok').click()
+  await wait(() => status() === 'rejected' && !$('push').disabled)
+  assert.match($('push').dataset.tip, /推送被拒绝/)
+  branch = 'elsewhere'
+  $('refresh').click()
+  await wait(() => !$('push').disabled && $('branch').textContent === branch)
+  assert.equal(status(), undefined)
+  branch = 'main'
+  $('refresh').click()
+  await wait(() => !$('push').disabled && status() === 'rejected')
+  $('push').click()
+  assert.ok($('ok').disabled && $('retryUpdate') && $('retryPush'))
+  assert.match($('body').textContent, /non-fast-forward/)
+  $('retryUpdate').click()
+  assert.ok($('updateMode'))
+  assert.equal(revision, 1)
+  $('ok').click()
+  await wait(() => status() === 'ready' && $('dialog').open && !$('ok').disabled)
+  assert.equal(checks, 2)
+  assert.equal(pushes, 1)
+  $('pushTarget').value = 'other'
+  $('pushTarget').dispatchEvent(new w.Event('input'))
+  await wait(() => status() === 'rejected')
+  assert.ok($('retryPush') && !$('retryUpdate') && $('ok').disabled)
+  $('dismissPush').click()
+  assert.equal(status(), undefined)
+  $('push').click()
+  await wait(() => status() === 'ready')
+  $('back').click()
+  revision++
+  $('refresh').click()
+  await wait(() => !$('push').disabled && status() !== 'ready')
+  $('push').click()
+  await wait(() => $('body').textContent.includes('没有待推送的提交'))
+  assert.equal(status(), undefined)
+  assert.ok($('ok').disabled)
+  assert.equal(pushes, 1)
 })
 
 test('Retry failed diff reads and cancel only the status bar job after switching repositories', async t => {

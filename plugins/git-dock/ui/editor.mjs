@@ -11,9 +11,18 @@ const parsers = {
   c: cm.c, h: cm.c, cpp: cm.cpp, hpp: cm.cpp, cs: cm.csharp, java: cm.java, kt: cm.kotlin, py: cm.python
 }
 
-export function bindEditLines(content, sources, open) {
+export function bindEditLines(content, sources, open, editLine) {
   for (const [line, spans] of sources) {
     if (line.right) spans.at(-1).dataset.editLine = line.right
+  }
+  content.tabIndex = 0
+  content.setAttribute('role', 'region')
+  content.setAttribute('aria-label', t('编辑工作区文件'))
+  content.setAttribute('aria-keyshortcuts', 'Enter')
+  content.onkeydown = event => {
+    if (event.target !== content || event.key !== 'Enter' || event.isComposing || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
+    event.preventDefault()
+    open(editLine)
   }
   content.onclick = event => {
     const span = event.target.closest('[data-edit-line]')

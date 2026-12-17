@@ -16,7 +16,7 @@ export async function workingDiff(repo, path, layer) {
   return fileDiff(repo, head, file, layer || (file.dual ? 'index' : 'all'))
 }
 
-async function fileDiff(repo, head, file, source) {
+export async function fileDiff(repo, head, file, source) {
   const { path } = file
   let args
   if (source === 'index') {

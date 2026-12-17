@@ -36,7 +36,7 @@ const diffSeq = new Map()
 const tasks = new Map()
 const previews = new Set()
 const pendingConflicts = new Map()
-let elapsedTimer, editor
+let elapsedTimer, editor, amendment
 const pendingWrite = () => !!loading || tasks.has(state.repoId)
 const writeLocked = () => !!state.blocked || pendingWrite() || !!editor?.dirty
 const drafts = new Map()
@@ -147,6 +147,110 @@ function showComposer(open) {
   $('toggleComposer').setAttribute('aria-expanded', String(open))
 }
 
+function leaveAmend() {
+  if (!amendment) return
+  $('message').value = amendment.draft
+  $('amendQuick').checked = false
+  $('amendInfo').querySelector('details').open = false
+  $('amendFiles').replaceChildren()
+  amendment = null
+}
+
+async function startAmend() {
+  if (writeLocked() || !state.head || !state.branch) return
+  if (mode !== 'work') tab('work')
+  showComposer(true)
+  if (amendment) return $('message').focus()
+  const current = { head: state.head, draft: $('message').value }
+  amendment = current
+  $('amendQuick').checked = true
+  $('message').value = ''
+  controls()
+  try {
+    const detail = await api('detail', { hash: current.head })
+    if (amendment !== current) return
+    current.detail = detail
+    showAmendFiles()
+    const retry = failedReview('amend')
+    $('message').value = retry?.head === current.head ? retry.message : detail.message
+    if (document.activeElement === $('amendQuick')) $('message').focus()
+  } catch (err) {
+    if (amendment !== current) return
+    leaveAmend()
+    notify(err.message, true)
+  }
+  controls()
+}
+
+function showAmendFiles() {
+  if ($('amendInfo').querySelector('details').open && amendment?.detail && !$('amendFiles').firstChild) {
+    $('amendFiles').append(workbench.originalFiles(amendment.head, amendment.detail))
+  }
+}
+$('amendInfo').querySelector('details').ontoggle = showAmendFiles
+
+const approvedRoots = new Set()
+let generation
+
+const sameSelection = files => files.length === selected.size && files.every(f => selected.get(f.path) === f)
+
+function generationControls(locked) {
+  if (generation && (amendment || state.blocked || generation.revision !== state.revision || !sameSelection(generation.files))) {
+    generation = null
+  }
+  const pending = !!generation && !generation.message
+  const generate = $('generateMessage')
+  generate.disabled = locked || pending || !!amendment || !selected.size
+  generate.setAttribute('aria-busy', String(pending))
+  $('generationStatus').textContent = pending ? t('生成中…') : ''
+  const reason = amendment ? t('仅支持生成新提交的说明') : !selected.size ? t('请先勾选文件') : ''
+  setTip(generate, pending ? t('正在用 Codex 生成提交信息…') : t('用 Codex 生成提交信息') + (reason ? ' · ' + reason : ''))
+  $('messageSuggestion').hidden = !generation?.message
+  $('applySuggestion').disabled = locked
+}
+
+function applySuggestion() {
+  $('message').value = generation.message
+  generation = null
+  $('message').oninput()
+}
+
+$('applySuggestion').onclick = () => {
+  applySuggestion()
+  $('message').focus()
+}
+$('dismissSuggestion').onclick = () => {
+  generation = null
+  controls()
+}
+$('generateMessage').onclick = () => {
+  const files = [...selected.values()]
+  const hidden = hiddenCount()
+  const send = async () => {
+    if ($('generateMessage').disabled || !sameSelection(files)) return
+    const { root, revision } = state
+    approvedRoots.add(root)
+    const task = { files, revision }
+    generation = task
+    controls()
+    try {
+      const result = await api('generateCommitMessage', { files, revision, confirmed: true, locale: document.documentElement.lang })
+      if (generation !== task) return
+      task.message = result.message
+      if (!$('message').value && !task.edited && !writeLocked()) applySuggestion()
+      else $('suggestedMessage').textContent = task.message
+    } catch (err) {
+      if (generation !== task) return
+      generation = null
+      notify(err.message, true)
+    } finally {
+      controls()
+    }
+  }
+  if (approvedRoots.has(state.root) && !hidden) return send()
+  workbench.confirmGeneration(selectedFiles(), hidden, send)
+}
+
 function controls() {
   if (!state) return
   const locked = writeLocked()
@@ -154,15 +258,28 @@ function controls() {
   const canSync = !locked && state.remotes.length && state.branch
   $('branch').disabled = $('activity').disabled = $('trees').disabled = false
   $('amendQuick').disabled = locked || !state.head || !state.branch
-  $('recentMessages').disabled = !state.head
+  const amending = !!amendment
+  const loadingMessage = amending && !amendment.detail
+  $('message').readOnly = loadingMessage
+  $('recentMessages').disabled = !state.head || loadingMessage
+  generationControls(locked)
+  $('amendInfo').hidden = !amending
+  if (amending) {
+    const summary = $('amendInfo').querySelector('summary')
+    summary.textContent = loadingMessage ? t('正在加载…') :
+      t('将改写 {0} · 原提交含 {1} 个文件', amendment.head.slice(0, 9), amendment.detail.files.length)
+    $('amendScope').textContent = selected.size ? t('仅补入勾选的改动。已共享的提交请使用 Revert。') : t('未勾选文件，仅修改提交信息。')
+  }
+  $('toggleComposer').querySelector('strong').textContent = amending ? 'Amend' : t('提交')
+  $('commit').querySelector('.caption').textContent = amending ? t('确认修订') : t('提交')
+  $('both').querySelector('.caption').textContent = amending ? t('修订并推送') : t('提交并推送')
   updatePicked()
   $('fetch').disabled = locked || !state.remotes.length
   $('update').disabled = !canSync || !state.remote || !state.upstream
   $('push').disabled = !canSync || !state.head
   $('newBranch').disabled = locked || !state.head
   $('newList').disabled = locked
-  $('commitOptions').disabled = locked || !state.head || !state.branch
-  $('commitIndex').disabled = locked || !fileCounts.staged
+  $('commitIndex').disabled = locked || amending || !fileCounts.staged
   const hidden = hiddenCount()
   const visible = selected.size - hidden
   const parts = [...selected.values()].filter(f => f.partial)
@@ -178,21 +295,24 @@ function controls() {
   const hasSelection = selected.size > 0
   const hasMessage = !!$('message').value.trim()
   if (hasSelection !== hadSelection) {
-    showComposer(hasSelection || (hasMessage && document.activeElement === $('message')))
+    showComposer(amending || hasSelection || (hasMessage && document.activeElement === $('message')))
     hadSelection = hasSelection
   }
-  $('draft').hidden = !hasMessage
-  $('commit').disabled = locked || !hasSelection || !hasMessage
+  $('draft').hidden = !hasMessage || amending
+  const reason = editor?.dirty ? t('请先保存或放弃代码修改。') : locked ? t('当前仓库暂不可写') :
+    loadingMessage ? t('正在加载…') : !amending && !hasSelection ? t('请先勾选文件') :
+    !hasMessage ? t('请填写提交信息') : $('message').value.length > $('message').maxLength ? t('提交信息不能超过 10,000 个字符。') : ''
+  $('commit').disabled = !!reason
   $('both').disabled = $('commit').disabled || !canSync
-  const reason = editor?.dirty ? t('请先保存或放弃代码修改。') : locked ? t('当前仓库暂不可写') : !hasSelection ? t('请先勾选文件') : !hasMessage ? t('请填写提交信息') : ''
   const shortcut = navigator.platform.includes('Mac') ? '⌘ Enter' : 'Ctrl Enter'
-  setTip($('commit'), t('提交勾选的文件') + ' · ' + shortcut + (reason ? ' · ' + reason : ''))
+  setTip($('commit'), (amending ? t('确认修订') : t('提交勾选的文件')) + ' · ' + shortcut + (reason ? ' · ' + reason : ''))
   const syncReason = !state.remotes.length ? t('未配置远端') : !state.branch ? t('分离的 HEAD') : ''
   for (const id of ['fetch', 'update', 'push', 'both']) {
     const node = $(id)
     const why = (id === 'both' && reason) || (locked && t('当前仓库暂不可写')) || syncReason ||
       (id === 'update' && t('未跟踪远端分支')) || t('请先完成首次提交')
-    setTip(node, t(node.dataset.hint) + (node.disabled ? ' · ' + why : ''))
+    const tip = amending && id === 'both' ? t('修订并推送') : t(node.dataset.hint)
+    if (id !== 'push' || node.disabled) setTip(node, tip + (node.disabled ? ' · ' + why : ''))
   }
   const { eligible, mixed, readOnly } = fileCounts
   const counts = [t('已选 {0} / {1}', selected.size, eligible)]
@@ -276,7 +396,7 @@ function renderChanges(previous, savedLayer) {
   const readOnly = workFiles.length - eligible - mixed
   const staged = workbench.stagedFiles().length
   fileCounts = { eligible, mixed, readOnly, staged }
-  $('stagedCount').hidden = !staged
+  $('commitIndex').hidden = !staged
   $('stagedCount').textContent = staged || ''
   setTip($('commitIndex'), t('提交暂存版本') + ' · ' + t('{0} 个文件', staged))
   updateTaskControls()
@@ -295,22 +415,11 @@ function renderChanges(previous, savedLayer) {
 }
 
 function saveDraft(s, value) {
-  if (preference('keep.' + s.root)) preference('draft.' + draftKey(s), value)
+  preference('draft.' + draftKey(s), value)
 }
 
 function readDraft(s) {
-  $('keepDraft').checked = !!preference('keep.' + s.root)
-  return $('keepDraft').checked && preference('draft.' + draftKey(s)) || ''
-}
-
-$('keepDraft').onchange = () => {
-  const enabled = $('keepDraft').checked
-  preference('keep.' + state.root, enabled ? '1' : '')
-  preference('draft.' + draftKey(state), enabled ? $('message').value : '')
-  if (enabled && !preference('keep.' + state.root)) {
-    $('keepDraft').checked = false
-    notify('宿主不允许保存草稿，草稿仅在当前面板有效。', true)
-  }
+  return preference('draft.' + draftKey(s)) || ''
 }
 
 function restoreWorkspace(next) {
@@ -320,7 +429,6 @@ function restoreWorkspace(next) {
   visibleCommits.clear()
   $('log').classList.remove('detail-only')
   for (const viewer of document.querySelectorAll('.viewer.maximized')) viewer.classList.remove('maximized')
-  $('quick').checked = false
   window.clearTimeout(searchTimer)
   $('timeline').onscroll = null
   $('timeline').resizeObserver?.disconnect()
@@ -330,8 +438,7 @@ function restoreWorkspace(next) {
   })
   $('showIgnored').checked = false
   const draft = drafts.get(draftKey(next))
-  const persisted = readDraft(next)
-  $('message').value = draft?.message ?? persisted
+  $('message').value = draft?.message ?? readDraft(next)
   current = draft?.current ?? ''
   selected = new Map()
   if (draft?.revision === next.revision) {
@@ -368,11 +475,13 @@ function showStart(choices = [], disconnected = false) {
     diffSeq.clear()
     ignoredSeq++
     if ($('dialog').open) $('dialog').close()
+    leaveAmend()
     suspended = state
+    generation = null
     state = null
     $('trees').disabled = $('activity').disabled = true
     for (const id of ['location', 'tracking', 'sync']) $(id).textContent = ''
-    $('warning').hidden = $('followUps').hidden = $('toast').hidden = true
+    $('warning').hidden = $('toast').hidden = true
   }
   startChoices = choices
   $('reconnect').hidden = !disconnected
@@ -407,6 +516,7 @@ function applyState(next, task) {
     $('choices').replaceChildren()
     document.querySelector('header').hidden = $('work').hidden = false
   }
+  if (amendment && (next.blocked || next.head !== amendment.head || draftKey(state) !== draftKey(next))) leaveAmend()
   const same = state && (task?.moveDraft || draftKey(state) === draftKey(next))
   if (!state) {
     $('message').value = readDraft(next)
@@ -536,8 +646,8 @@ function finishDraft(task, next, rename) {
   if (renamed || detachedCommit) {
     task.moveDraft = true
     const to = draftKey(next)
-    preference('draft.' + from, '')
-    saveDraft(next, active ? $('message').value : draft?.message || '')
+    saveDraft(source, '')
+    saveDraft(next, active ? amendment?.draft ?? $('message').value : draft?.message || '')
     drafts.delete(from)
     drafts.delete(to)
     if (draft) drafts.set(to, draft)
@@ -558,6 +668,7 @@ function finishDraft(task, next, rename) {
 }
 
 function prepareCommit(task, op, data) {
+  if (op === 'amend') leaveAmend()
   const retry = failedReview(op)
   const main = $('message').value
   task.edited = op === 'amend' || (retry && retry.main !== main && main !== data.message)
@@ -576,7 +687,10 @@ async function perform(op, data, status, promptPush = false) {
   const { repoId, revision } = source
   const task = { source, start: Date.now(), status }
   if ($('dialog').open && $('dialog').classList.contains('floating')) $('dialog').close()
-  if (op === 'push') task.destination = data.remote + '/' + (data.target || source.target)
+  if (op === 'push') {
+    task.destination = data.remote + '/' + (data.target || source.target)
+    workbench.rememberPush(source, { status: 'pushing', destination: task.destination })
+  }
   if (['commit', 'commitIndex', 'commitLines', 'amend'].includes(op)) prepareCommit(task, op, data)
   tasks.set(repoId, task)
   pendingConflicts.delete(repoId)
@@ -607,10 +721,13 @@ async function perform(op, data, status, promptPush = false) {
     if (!picked.size) pickAnchor = null
     syncCommitSelection()
   }
-  if (op === 'push') workbench.rememberPush(source, success ? null : {
-    remote: data.remote, target: data.target, ref: data.ref, rejected: /rejected|non-fast-forward|fetch first|刷新/i.test(failure?.message)
+  if (op === 'push') workbench.rememberPush(source, success ? { status: 'success', destination: task.destination } : {
+    remote: data.remote, target: data.target, ref: data.ref, error: failure?.message,
+    revision: next?.revision ?? revision, oid: data.oid ?? source.head,
+    status: /rejected|non-fast-forward|fetch first|刷新/i.test(failure?.message) ? 'rejected' : 'failed'
   })
-  if (task.files && promptPush && success && !result.warning) workbench.rememberPush(source, {})
+  if (promptPush && success && !result.warning) workbench.rememberPush(source, op === 'update'
+    ? { status: 'pending', remote: source.remote, target: source.target } : { status: 'pending' })
   if (success) {
     retries.get(key)?.delete(op)
     if (!retries.get(key)?.size) retries.delete(key)
@@ -654,7 +771,7 @@ async function perform(op, data, status, promptPush = false) {
   if (promptPush && success && !result.warning && !confirm) messages.push('请在原仓库点击「推送」继续。')
   notify(messages, !!result?.warning || !!failure || !!refreshError, prefix)
   if (recover) return refresh({ renew: true })
-  if (confirm) workbench.resumePush(true)
+  if (confirm) workbench.resumePush()
   if (op === 'restore' && success && followUp) tab('work')
 }
 
@@ -742,6 +859,8 @@ function showFileMenu(event, node, file) {
   const staged = files.filter(f => f.status.endsWith('.') || f.status === '.A')
   if (fresh.length) item('addToVcs', t('添加到版本控制'), 'plus', () => organizer.changeFiles('addToVcs', fresh, batch))
   if (staged.length) item('unstage', t('取消暂存'), 'undo', () => organizer.changeFiles('unstage', staged, batch))
+  const layer = !batch && workbench.stagingLayer(file, file.path === current ? $('diffLayer')?.value : undefined)
+  if (layer) item('lineTools', t('按块或按行暂存'), 'listPlus', () => workbench.lineTools(file, layer), !writeLocked())
   const remove = item('deleteFiles', t('删除…'), 'trash', () => organizer.changeFiles('deleteFiles', files, batch),
     whole && files.every(f => ['??', '.M', '.T'].includes(f.status)))
   remove.className = 'danger'
@@ -1089,9 +1208,11 @@ async function loadDiff(container, path, hash, previousPath, source) {
     }
     const hunkAction = !hash && workbench.attachDiff(actions, target, layer,
       value => loadDiff(container, path, null, null, value))
-    let pane, edit, checks, opening = false
-    if (editable && target?.regular && !target.system && (!target.reason || target.mixed)) {
-      edit = toolButton(t('编辑工作区文件'), 'edit', () => openEditor(lines.find(l => l.type === 'add')?.right || lines.find(l => l.right)?.right || 1))
+    let pane, checks, opening = false
+    const canEdit = editable && target?.regular && !target.system && (!target.reason || target.mixed)
+    const editLine = canEdit && (lines.find(l => l.type === 'add')?.right || lines.find(l => l.right)?.right)
+    if (canEdit && !editLine) {
+      const edit = toolButton(t('编辑工作区文件'), 'edit', () => openEditor(1))
       edit.className = 'edit-file'
       setWriteAccess(edit)
       actions.append(edit)
@@ -1101,7 +1222,7 @@ async function loadDiff(container, path, hash, previousPath, source) {
       const { revision } = state
       const files = [{ path, stamp: target.stamp }]
       opening = true
-      edit.setAttribute('aria-busy', 'true')
+      header.setAttribute('aria-busy', 'true')
       try {
         const { text, original, token } = await api('editFile', { revision, files, layer, patchId })
         if (diffSeq.get(container) !== seq || revision !== state.revision || writeLocked() || editor || mode !== 'work' || $('dialog').open) return
@@ -1133,7 +1254,7 @@ async function loadDiff(container, path, hash, previousPath, source) {
         if (diffSeq.get(container) === seq) notify(err.message, true)
       } finally {
         opening = false
-        edit.removeAttribute('aria-busy')
+        header.removeAttribute('aria-busy')
       }
     }
     const modes = el('div', 'diff-modes')
@@ -1189,7 +1310,7 @@ async function loadDiff(container, path, hash, previousPath, source) {
         syncDiffChecks = () => selection.update(selected.get(path))
         syncDiffChecks()
       }
-      if (edit) bindEditLines(content, sources, openEditor)
+      if (editLine) bindEditLines(content, sources, openEditor, editLine)
       if (hunks.length > 1) bar.firstChild.after(hunkNav(content, hunks))
       container.replaceChildren(header, find.bar, bar, lines.length ? content : el('div', 'empty', t('没有可显示的文本差异')))
       updateOptions()
@@ -1253,8 +1374,24 @@ function canPick(targets) {
 function showCommitMenu(event, row, commit) {
   const targets = picked.has(commit.hash) ? [...picked.values()] : [commit]
   const label = targets.length > 1 ? t('已选提交：{0}', targets.length) : commit.hash.slice(0, 9) + ' · ' + commit.subject
+  commitMenu.close()
   $('commitMenu').append(el('small', 'truncate', label))
   commitMenu.item('cherryPick', t('挑选提交 · Cherry-pick'), 'cherry', () => workbench.pickCommits(targets, activeDetail), canPick(targets))
+  if (targets.length === 1) {
+    const writable = !writeLocked() && !!state.head
+    const local = writable && !!state.branch
+    commitMenu.item('revert', t('反向提交 · Revert'), 'undo', () => workbench.revertCommit(commit, activeDetail), local)
+    commitMenu.item('create', t('新建分支'), 'branchPlus', () => chooseBranch(true, commit), writable)
+    commitMenu.item('createTag', t('新建标签…'), 'tag', () => workbench.createTag(commit), writable)
+    if (commit.hash === state.head) {
+      commitMenu.item('amend', t('修订上次提交 · Amend'), 'edit', startAmend, local)
+      commitMenu.item('undo', t('撤销最近提交并保留改动'), 'undo', workbench.undoCommit, local && commit.parents.length)
+    } else {
+      commitMenu.item('resetSoft', t('软重置到此提交…'), 'history', () => workbench.resetSoft(commit), local)
+    }
+  } else if (targets.length === 2) {
+    commitMenu.item('compareCommits', t('比较提交'), 'columns', () => workbench.compareCommits(targets))
+  }
   commitMenu.item('copy', t('复制提交 ID'), 'copy', () => copyText(commit.hash))
   commitMenu.open(row, event)
 }
@@ -1593,7 +1730,7 @@ function trackingCollision(dest) {
 function chooseBranch(create = false, source, track = false, saved) {
   if (create) {
     const input = el('input', 'field')
-    const base = source ? { ref: source.ref, oid: source.oid, track } : {}
+    const base = source?.hash ? { hash: source.hash, confirmed: true } : source ? { ref: source.ref, oid: source.oid, track } : {}
     const box = modal(t('新建分支'), t('创建并切换'), () =>
       perform('create', { ...base, name: input.value.trim() }, '创建分支中…'))
     if (track) box.append(el('p', 'caution', t('同名本地分支已存在，请输入新的跟踪分支名。')))
@@ -1601,7 +1738,8 @@ function chooseBranch(create = false, source, track = false, saved) {
     input.setAttribute('aria-label', t('新分支名'))
     input.oninput = () => { $('ok').disabled = !input.value.trim() }
     $('ok').disabled = true
-    box.append(el('p', '', source ? t('基于「{0}」创建并切换，保留不冲突的本地变更。', source.name + ' · ' + source.oid.slice(0, 9))
+    const label = source?.hash ? source.hash.slice(0, 9) + ' · ' + source.subject : source && source.name + ' · ' + source.oid.slice(0, 9)
+    box.append(el('p', 'target', source ? t('基于「{0}」创建并切换，保留不冲突的本地变更。', label)
       : t('基于 {0} 创建，保留当前工作区变更。', state.branch || state.head.slice(0, 8))), input)
     input.focus()
     return
@@ -1750,12 +1888,12 @@ function confirmMerge(source) {
 
 function submit(both) {
   if ($('commit').disabled || (both && $('both').disabled)) return
-  const direct = both || $('quick').checked
-  if (direct && !hiddenCount() && !failedReview('commit')) {
+  const op = amendment ? 'amend' : 'commit'
+  if (!hiddenCount() && !failedReview(op)) {
     const files = [...selected.values()]
-    return perform('commit', { files, message: $('message').value, confirmed: true }, '正在提交…', both)
+    return perform(op, { files, message: $('message').value, confirmed: true }, '正在提交…', both)
   }
-  workbench.review(both)
+  workbench.review(both, op)
 }
 
 function tab(next) {
@@ -1800,7 +1938,7 @@ $('reconnect').onclick = () => refresh({ renew: true })
 $('branch').onclick = () => chooseBranch()
 $('newBranch').onclick = () => chooseBranch(true)
 $('fetch').onclick = () => perform('fetch', {}, '正在抓取…')
-$('push').onclick = () => workbench.pushDialog({ autoPreview: true })
+$('push').onclick = workbench.resumePush
 $('update').onclick = confirmUpdate
 function confirmUpdate() {
   workbench.updateDialog()
@@ -1812,8 +1950,14 @@ $('toggleComposer').onclick = () => {
 }
 $('commit').onclick = () => submit(false)
 $('both').onclick = () => submit(true)
+$('amendQuick').onchange = () => {
+  if ($('amendQuick').checked) return startAmend()
+  leaveAmend()
+  controls()
+}
 $('message').oninput = () => {
-  saveDraft(state, $('message').value)
+  if (generation) generation.edited = true
+  if (!amendment) saveDraft(state, $('message').value)
   const task = tasks.get(state.repoId)
   if (task) task.edited = true
   controls()

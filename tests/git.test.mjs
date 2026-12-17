@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, delimiter, join } from 'node:path'
 import { Repository } from '../plugins/git-dock/git.mjs'
 import { advanceRemote } from './remote.mjs'
 
@@ -34,6 +34,76 @@ function fixture(t) {
 async function run(repo, op, data = {}) {
   return repo.execute(op, { revision: (await repo.state()).revision, ...data })
 }
+
+test('Generate a Codex subject only from checked changes without writing Git state', async t => {
+  const { dir, root, git, write, seed } = fixture(t)
+  seed()
+  write('a', 'first\nselected line\nprivate line\n')
+  write('b', 'unrelated staged content')
+  git('add', 'b')
+  write('new file', 'new content')
+  write('desktop.ini', 'system content')
+  const repo = await Repository.open(root)
+  const { revision, files } = await repo.state()
+  const { patch, patchId } = await repo.diff({ path: 'a' })
+  const row = patch.split('\n').indexOf('+selected line')
+  const file = path => files.find(f => f.path === path)
+  const part = { ...file('a'), partial: { patchId, rows: [row] } }
+  const data = { revision, files: [part, file('new file')], locale: 'zh-CN', confirmed: true }
+  const generate = overrides => repo.execute('generateCommitMessage', { ...data, ...overrides })
+  const original = process.env.PATH
+  t.after(() => { process.env.PATH = original })
+  process.env.PATH = dir + delimiter + original
+  const script = `const fs = require('node:fs')
+    const args = process.argv.slice(2)
+    const prompt = fs.readFileSync(0, 'utf8')
+    fs.writeFileSync(__dirname + '/call.json', JSON.stringify({ args, prompt, cwd: process.cwd() }))
+    if (prompt.includes('simulate failure')) {
+      console.error('sensitive stderr')
+      process.exit(1)
+    }
+    fs.writeFileSync(args[args.indexOf('-o') + 1], prompt.includes('invalid response') ? ' ' : 'feat: 添加示例\\n')`
+  if (process.platform === 'win32') {
+    writeFileSync(join(dir, 'codex.cjs'), script)
+    writeFileSync(join(dir, 'codex.cmd'), '@node "%~dp0codex.cjs" %*')
+  } else writeFileSync(join(dir, 'codex'), '#!/usr/bin/env node\n' + script, { mode: 0o755 })
+
+  const status = git('status', '--porcelain')
+  const head = git('rev-parse', 'HEAD')
+  const index = git('write-tree')
+  const call = join(dir, 'call.json')
+  await assert.rejects(generate({ confirmed: false }), /确认/)
+  await assert.rejects(generate({ files: [] }), /勾选/)
+  await assert.rejects(generate({ files: [file('desktop.ini')] }), /系统文件/)
+  await assert.rejects(generate({ revision: 'stale' }), /变化/)
+  await assert.rejects(generate({ files: [{ ...part, partial: { patchId, rows: [0] } }] }), /变化/)
+  await assert.rejects(generate({ files: [{ ...part, partial: { patchId: 'stale', rows: [row] } }] }), /变化/)
+  assert.equal(existsSync(call), false)
+  assert.deepEqual(await generate(), { message: 'feat: 添加示例' })
+  const { args, prompt, cwd } = JSON.parse(readFileSync(call))
+  assert.equal(args[0], 'exec')
+  assert.ok(args.includes('read-only') && args.includes('--ephemeral') && args.includes('--ignore-user-config'))
+  assert.equal(args.at(-1), '-')
+  assert.doesNotMatch(args.join(' '), /selected line|new file/)
+  assert.notEqual(cwd, root)
+  assert.equal(existsSync(cwd), false)
+  assert.match(prompt, /Simplified Chinese/)
+  assert.match(prompt, /Conventional Commits/)
+  assert.match(prompt, /\+selected line/)
+  assert.match(prompt, /new file/)
+  assert.match(prompt, /\+new content/)
+  assert.doesNotMatch(prompt, /private line|unrelated staged|system content|first/)
+  assert.equal(git('status', '--porcelain'), status)
+  assert.equal(git('rev-parse', 'HEAD'), head)
+  assert.equal(git('write-tree'), index)
+  for (const content of ['simulate failure', 'invalid response']) {
+    write('new file', content)
+    await assert.rejects(generate({ files: (await repo.state()).files.filter(f => f.path === 'new file') }),
+      err => /Codex/.test(err.message) && !err.message.includes('sensitive stderr'))
+  }
+  write('a', 'updated')
+  await assert.rejects(generate(), /变化/)
+})
 
 test('Preview untracked files and inspect the initial commit and history for unusual paths', async t => {
   const { root, git, write } = fixture(t)

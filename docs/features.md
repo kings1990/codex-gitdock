@@ -10,7 +10,7 @@
 
 ### Install and open GitDock
 
-The plugin requires Node.js 20+, npm, Git 2.37+, and a Codex CLI with local plugin support. Use the same Codex configuration directory in the terminal and desktop app. The desktop app needs Node.js and Git on its PATH, plus `codex` for in-panel updates.
+The plugin requires Node.js 20+, npm, Git 2.37+, and a Codex CLI with local plugin support. Use the same Codex configuration directory in the terminal and desktop app. The desktop app needs Node.js and Git on its PATH, plus `codex` for in-panel updates and commit message generation.
 
 #### Install from GitHub (recommended)
 
@@ -91,8 +91,8 @@ Hover over an icon or focus it with Tab to see its tooltip. Press Esc to dismiss
 | Top left | Commit, Shelf, Stash, History |
 | Top right | Refresh, Fetch, Update, Push |
 | Above the file tree | Create a changelist, Move, Shelve, Stash, Roll back |
-| Bottom of the file tree | Expand or collapse the commit area, Commit staged versions, Last commit |
-| Below the commit message | Commit, Commit & Push |
+| Bottom of the file tree | Expand or collapse the commit area, Commit staged versions (only when eligible staged files exist) |
+| Below the commit message | Amend, Recent commit messages, Codex, Commit, Commit & Push |
 
 Use the globe in the status bar to switch between English and Simplified Chinese. By default, GitDock uses the Codex locale, then the system’s preferred language, then English. If the host blocks local storage, the choice lasts only for the current tab. Switching languages leaves filenames, changelist names, commit messages, and Git output untouched.
 
@@ -119,7 +119,7 @@ Reopen the panel and click the repository name in the upper left to switch. Grou
 
 Use **Manage worktrees** in the status bar to open a registered worktree. Switch back at the top left. This does not change the session directory. Removal requires typing the full path and keeps the branch. Only clean linked branch worktrees outside the original group are eligible. Current, locked, dirty, or in-progress worktrees and those with untracked files, ignored files, or shelves cannot be removed.
 
-Drafts are separate per worktree and branch. They live in memory by default. Enable **Save drafts** to keep commit messages in local storage across reloads on the same origin if the host allows it. File contents and selections are not persisted. Avoid saving sensitive messages on shared devices.
+GitDock automatically saves commit messages locally per worktree and branch. Clearing the field or committing successfully removes the draft, but edits made during a commit are kept. Drafts survive reloads only on the same origin when the host allows local storage. Otherwise they stay in the current panel. File contents and selections are not persisted. Avoid entering sensitive messages on shared devices.
 
 ### Why am I asked to choose a repository?
 
@@ -133,7 +133,7 @@ Click a filename to preview its diff. Only the checkboxes select files for a com
 
 Choose a unified or side-by-side diff to see line numbers and addition/deletion counts. You can also copy the file’s absolute path. Previews stop at 3,500 lines or 240,000 characters, whichever comes first. **A whole-file commit still includes the entire file.**
 
-**Edit in place.** Click working-tree code or the pencil in the toolbar to edit the full file. Deleted lines in unified view, the left side of a split view, the index, and history are read-only. For partially staged files, choose Unstaged or All changes first. Opening the editor keeps the Git preview’s changed lines, counts, and selections. The diff updates by line as you type. Unsaved edits cannot be selected for commit. Undoing back to the saved text restores the original Git ranges. **⌘S / Ctrl+S** or **Save** writes only to the working tree, without staging or committing.
+**Edit in place.** Click working-tree code or focus the diff and press **Enter** to edit the full file. If there are no working-tree lines to click, as in an empty file, use **Edit working tree file** in the toolbar. Deleted lines in unified view, the left side of a split view, the index, and history are read-only. For partially staged files, choose Unstaged or All changes first. Opening the editor keeps the Git preview’s changed lines, counts, and selections. The diff updates by line as you type. Unsaved edits cannot be selected for commit. Undoing back to the saved text restores the original Git ranges. **⌘S / Ctrl+S** or **Save** writes only to the working tree, without staging or committing.
 
 Editing requires an untruncated preview and regular UTF-8 text (up to 512 KiB per side). GitDock preserves the BOM and LF or CRLF line endings. Mixed line endings, links, and binary files are unsupported. Switching files or leaving the editor prompts before discarding unsaved changes. If the file has changed on disk, saving stops and keeps your edits open. Copy what you need before leaving the editor. Save before closing the panel.
 
@@ -167,21 +167,29 @@ Press Esc or click outside to dismiss the menu. Right-clicking a folder, group h
 
 Checking the first file expands the commit area without moving focus away from the tree. Clearing the selection collapses it and keeps your draft. Click the **Commit** bar at the bottom of the tree to expand or collapse it at any time.
 
-Enter a single-line or multiline message. Click **Commit** or press ⌘ Enter / Ctrl Enter in the message field. The confirmation dialog lists every selected file, even those hidden by filters. Expand a path to review its diff again.
+Enter a message and click **Commit** or press ⌘ Enter / Ctrl Enter to commit the checked changes locally. If a filter hides checked files or the previous commit failed, GitDock first lists all checked files for review. Expand a path to inspect its diff.
 
-Open **Amend** in the composer or reuse a message from the last 20 commits. If there is a draft, choose to replace it, append to it, or cancel. **Quick commit** is off by default. When enabled, regular commits skip the second confirmation if no selections are filtered out and no retry is pending. Switching workspaces resets this option.
+Check **Amend** to amend the last commit. Click the clock icon beside it to reuse a message from the last 20 commits. If there is a draft, choose to replace it, append to it, or cancel.
 
 Checking a file selects its entire working copy. Unrelated staged changes stay staged. Staged renames detected by Git show both paths. With no filter, a file checkbox selects the pair. Verify both paths before committing. If a file has both staged and unstaged changes, use the staged workflow below.
+
+### Generate a commit message with Codex
+
+Check files or individual changes and click the sparkle icon (**Generate commit message with Codex**) below the message. Review what will be sent the first time you use it for this repository in the panel. Later clicks generate directly unless a filter hides checked files, in which case GitDock asks again.
+
+GitDock uses your signed-in `codex exec` to send checked paths and diffs to Codex. Whole-file diffs include context. For partial selections, only checked additions and deletions are sent. Do not select changes containing secrets. Generation runs in a separate ephemeral, read-only session without your `config.toml`. It does not send your draft, stage files, commit, or push.
+
+The Conventional Commits subject follows the panel language. It fills an empty field automatically. If you already have a draft or type while waiting, preview the suggestion and choose whether to replace the draft or dismiss it. Click the sparkle again to regenerate. This feature is for new commits, not amendments.
 
 ### Commit only part of a file
 
 **Check changes in the diff.** Click a filename, check the changes beside the line numbers, enter a message, and click **Commit** in the main panel. Both unified and split views group consecutive additions and deletions into one change, so a replacement includes both the old and new lines. You can also check the whole file and then uncheck changes to leave out.
 
-A dash in the file or group checkbox indicates a partial selection. Combine changes across files with whole files in one commit. Expand a partially selected file in the confirmation dialog to see only the selected changes. Checking a box does not stage anything. Unselected changes keep their staging status. If the file changes, select again.
+A dash in the file or group checkbox indicates a partial selection. Combine changes across files with whole files in one commit. When a scope review is required, expand a partially selected file to see only the selected changes. Checking a box does not stage anything. Unselected changes keep their staging status. If the file changes, select again.
 
 **To split a continuous change into individual lines, or work with both staged and unstaged edits in one file:**
 
-1. Click the file and choose **Stage hunks or lines** in the diff. Select an `@@` header for the whole hunk, or check individual additions and deletions. For a replacement, usually select both the removed and added lines. On eligible diffs, use the button beside a hunk to preselect it for staging or unstaging, then review and confirm.
+1. Right-click a single file in **Changes** and choose **Stage hunks or lines**. Select an `@@` header for the whole hunk, or check individual additions and deletions. For a replacement, usually select both the removed and added lines. On eligible diffs, use the button beside a hunk to preselect it for staging or unstaging, then review and confirm.
 2. Click **Stage selected lines**. To undo staging, switch to **Unstage selected lines** in the same window.
 3. Open **Commit staged versions**. If the tree has any checked paths, only the eligible staged versions among them are preselected. Otherwise all eligible staged files are checked. Review before committing.
 
@@ -199,13 +207,17 @@ Browse branches, history, and comparisons while tasks run. **Tasks and Git comma
 
 If updating, switching, or merging could overwrite local changes, GitDock stops for confirmation. If you’ve started another interaction or switched repositories, it won’t interrupt you. In the original repository, use the banner to review the changes or dismiss the prompt.
 
-**Commit & Push** commits the checked changes locally using the message in the composer, even when **Quick commit** is off. GitDock asks you to review the scope first if a filter hides any checked changes or the previous commit failed. After a successful commit it checks the remote and opens the preview. Nothing is pushed until you click **Confirm push**.
+**Commit & Push** uses the same scope checks as **Commit**. After a successful commit it checks the remote and opens the preview. Nothing is pushed until you click **Confirm push**.
 
-If you have started another interaction, return to the original branch and select **Resume push**. Closing the preview does not stop the check. A valid preview can be reopened. After rejection by the current upstream, choose **Update and preview again**. Resolve any conflicts, review the destination, and confirm the push explicitly. No force push is performed.
+Closing the preview does not stop the remote check. Return to the original repository and branch and click **Push** in the toolbar to check progress or reopen a valid preview. A blue dot marks a pending push. An orange exclamation mark means the check or push failed. Expand the destination details to **Discard preview**.
+
+If the current upstream rejects the push, choose **Update and preview again** in the push dialog. Resolve any conflicts, review the destination, and click **Confirm push**. GitDock never force pushes.
 
 ### Amend, undo, or revert
 
-Under **Last commit**, amend just the message or include selected changes or whole files. Undo uses `git reset --soft` to move to the first parent, keeping your files on disk and leaving the changes staged. Handle any existing staged changes first. You can’t undo the initial commit.
+Check **Amend** in the composer to load the last commit message. Review the commit ID and selection, then click **Confirm amend**. Leave all files unchecked to change only the message, or include selected files or parts of files. Hidden selections and retries require a scope review. **Amend & Push** opens a push preview after amending. Unchecking Amend or completing the amend restores your regular draft.
+
+In **History**, right-click the latest commit on the current branch and choose **Amend last commit** or **Undo last commit and keep changes**. Undo uses `git reset --soft` to move to the first parent, keeping your files on disk and leaving the changes staged. Handle any existing staged changes first. You can’t undo the initial commit.
 
 Both actions rewrite local history and require confirmation. GitDock checks local remote-tracking refs, which can’t prove a commit was never shared. Fetch first. For a shared commit, use **Revert** to create a new inverse commit. **Roll back** affects working files, not commit history.
 
@@ -261,6 +273,8 @@ History loads in pages of 150. Search the full selected history by subject, body
 - Right-click a selected row to act on the group or any other row to act on that commit alone. Filtering preserves the selection. Show hidden selections again or make a new selection before picking a batch.
 - Pick up to 50 commits at a time. Errors or conflicts stop the batch without undoing completed picks. After resolving the current pick, select the remaining commits again.
 
+Right-click a commit to **Revert**, create and switch to a branch from it, or create a local lightweight tag. Right-click a pair of selected commits to **Compare commits** in selection order. To undo several unpublished commits, right-click an ancestor and choose **Soft reset to this commit…**. Review the commits and files before confirming. This requires a clean worktree and index, leaves files on disk untouched, and keeps the changes staged. Fetch first to update remote-tracking refs.
+
 Open **History actions** next to the commit ID. With a clean worktree, you can cherry-pick or revert a commit. For merges, the first parent is the mainline. **Restore selected file** writes the historical version to the worktree without staging it. If that commit deleted the file, GitDock restores the preceding version. Local edits or an untracked file at the same path block the restore.
 
 ## Remote sync
@@ -277,8 +291,8 @@ If the fast-forward fails, GitDock attempts recovery when the original branch an
 
 ### Preview a push
 
-1. Click **Push** in the top-right toolbar. If a remote and destination branch are already selected, GitDock automatically checks the actual push URL and lists outgoing commits. **Commit & Push** starts this check after the local commit.
-2. If there’s no default destination or you change it, choose a remote and branch, then click **Check remote and preview push**. The push destination can differ from the pull upstream. GitDock uses Git settings such as `branch.<name>.pushRemote` to select the defaults.
+1. Click **Push** in the top-right toolbar or a local branch’s menu. The remote is read-only and follows Git settings such as `branch.<name>.pushRemote`. GitDock checks the push URL and previews outgoing commits automatically. **Commit & Push** starts this check after the local commit.
+2. Type part of a destination branch name to search branches already fetched from that remote. Click a match or use ↑/↓ and Enter. Esc dismisses suggestions. You can also type a new branch name. The preview refreshes when you select a branch or pause typing. If the check fails, click **Retry**.
 3. Select the branch on the left for the combined changes, or a commit for just its changes. The file tree on the right supports folder, module, and flat views. Double-click a file or press Enter to see its diff. For the combined diff, **Raw patch** shows the full Git patch (32 MiB limit per command).
 4. Verify the destination and confirm. Selecting a commit only changes the preview. GitDock pushes all outgoing commits on the branch, not uncommitted edits. Canceling keeps the local commit. A first push sets up tracking if there’s no upstream.
 
@@ -288,8 +302,8 @@ A new branch preview reads reachable history in pages of 100 commits. Existing b
 
 GitDock leaves conflicts for you to resolve after a merge, rebase, single cherry-pick, or revert. During rebase, distinguish the new base plus replayed commits from the commit currently being replayed. Repeat these steps if continuing stops at another conflict.
 
-1. Click **Resolve conflicts** at the top to compare the base, current, and incoming versions.
-2. Choose a whole side or edit Git’s working copy. Navigate between conflict blocks and accept either side for each. Manual drafts survive switching files and reopening the dialog, not closing the panel or changes to the file version. Review, apply and stage. For binaries, choose a whole side.
+1. Click **Resolve conflicts** at the top. Edit the merge result in the center, with your version on the left and the incoming version on the right. Expand **Common base** to see the original.
+2. Navigate between conflict blocks and accept the left or right side, or edit the center pane to remove conflict markers. To use an entire version, select it under **Resolution**. Manual drafts survive switching files and reopening the dialog, not closing the panel or changes to the file version. Review, apply and stage. For binaries, choose a whole side.
 3. After resolving every conflict, check the staged files and click **Continue operation**. Back up any resolutions you need before aborting, as aborting discards them.
 
 You can resolve stash conflicts file by file without creating a commit. Use the terminal for files with more than 240,000 bytes on either side, special files, submodules, apply-backend rebases, or other multi-commit sequences. Refresh the panel afterward.
