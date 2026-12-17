@@ -1211,6 +1211,27 @@ test('Complete push targets on the configured remote and auto-preview only the l
   assert.equal($('push').dataset.state, undefined)
 })
 
+test('Open the GitDock repository from the footer through the host or a native external link', async t => {
+  const url = 'https://github.com/kings1990/codex-gitdock'
+  for (const hasOpenLinks of [true, false]) {
+    const opened = []
+    const host = hasOpenLinks ? { openLink(url) { opened.push(url); return {} } } : {}
+    const { w, $, wait } = await openPanel(t, () => ({ choices: [] }), host)
+    await wait(() => !$('pluginUpdates').disabled)
+    const link = $('pluginUpdates').previousElementSibling
+    assert.equal(link.href, url)
+    assert.equal(link.target, '_blank')
+    assert.ok(link.relList.contains('noopener'))
+    assert.equal(link.getAttribute('aria-label'), '在 GitHub 上为 GitDock 加星')
+    assert.ok(link.querySelector('svg[aria-hidden="true"] path'))
+    assert.deepEqual(opened, [])
+    const click = new w.MouseEvent('click', { bubbles: true, cancelable: true })
+    link.dispatchEvent(click)
+    assert.equal(click.defaultPrevented, hasOpenLinks)
+    assert.deepEqual(opened, hasOpenLinks ? [url] : [])
+  }
+})
+
 test('Format GitHub release notes and open links through the panel host only on click', async t => {
   const repository = 'kings1990/codex-gitdock'
   const url = 'https://github.com/' + repository
