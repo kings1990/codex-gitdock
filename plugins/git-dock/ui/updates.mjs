@@ -1,11 +1,60 @@
-import { setTip } from './view.mjs'
+import { el, setTip } from './view.mjs'
 import { t, time } from './i18n.mjs'
 
-export function createUpdates(request, busy, notify) {
+// Release bodies are untrusted. Only create links for GitHub mentions, PRs and comparisons.
+function appendNoteText(node, text, repository) {
+  const tokens = /`([^`]+)`|\*\*([^*]+)\*\*|(?<![\w./+-])@([\w-]+)|https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull\/(\d+)|compare\/([\w.-]+))/g
+  let offset = 0
+  for (const match of text.matchAll(tokens)) {
+    const [token, code, bold, user, repo, pr, compare] = match
+    node.append(text.slice(offset, match.index))
+    if (code) node.append(el('code', '', code))
+    else if (bold) node.append(el('strong', '', bold))
+    else {
+      const label = repo && repo === repository ? (pr ? '#' + pr : compare) : token
+      const link = el('a', '', label)
+      link.href = user ? 'https://github.com/' + user : token
+      link.title = link.href
+      link.target = '_blank'
+      link.rel = 'noopener noreferrer'
+      node.append(link)
+    }
+    offset = match.index + token.length
+  }
+  node.append(text.slice(offset))
+}
+
+function renderReleaseNotes(container, notes, repository) {
+  container.replaceChildren()
+  let list
+  for (const line of notes.split(/\r?\n/)) {
+    const item = line.match(/^\s*([-*+]|\d+\.)\s+(.+)$/)
+    if (item) {
+      const tag = item[1].endsWith('.') ? 'ol' : 'ul'
+      if (list?.localName !== tag) {
+        list = el(tag)
+        container.append(list)
+      }
+      const li = el('li')
+      appendNoteText(li, item[2], repository)
+      list.append(li)
+    } else {
+      list = null
+      if (!line.trim()) continue
+      const heading = line.match(/^#{1,6}\s+(.+)$/)
+      const block = el(heading ? 'h3' : 'p')
+      appendNoteText(block, heading ? heading[1] : line, repository)
+      container.append(block)
+    }
+  }
+}
+
+export function createUpdates(request, busy, notify, openLink) {
   const get = id => document.getElementById(id)
   const dialog = get('updateDialog')
   const entry = get('pluginUpdates')
   const checkbox = get('autoPlugin')
+  const notes = get('pluginNotes')
   const errors = {
     busy: '请等待当前操作完成并保存编辑后再试。',
     check: '暂时无法检查更新，请稍后重试。',
@@ -14,7 +63,7 @@ export function createUpdates(request, busy, notify) {
     install: '更新未完成，请检查 Codex 插件列表后重试。',
     recovery: '自动恢复失败，请检查 CODEX_HOME 下的 git-dock 备份目录。'
   }
-  let info = {}, pending, error
+  let info = {}, pending, error, renderedNotes
 
   function message() {
     if (pending === 'install') return t('正在安装更新…')
@@ -36,8 +85,12 @@ export function createUpdates(request, busy, notify) {
     get('pluginStatus').classList.toggle('error', !!error)
     get('localUpdate').hidden = !info.local
     get('onlineUpdates').hidden = !!info.local || !!info.installed || (!info.current && !error)
-    get('pluginLog').hidden = !info.notes
-    get('pluginNotes').textContent = info.notes || ''
+    const body = info.notes?.trim() || ''
+    get('pluginLog').hidden = !body
+    if (renderedNotes !== body) {
+      renderReleaseNotes(notes, body, info.repository)
+      renderedNotes = body
+    }
     checkbox.checked = !!info.auto
     checkbox.disabled = !!pending || info.auto === undefined
     get('checkedPlugin').textContent = info.checkedAt ? t('上次检查：{0}', time(info.checkedAt)) : ''
@@ -69,6 +122,13 @@ export function createUpdates(request, busy, notify) {
     }
   }
 
+  notes.onclick = event => {
+    const link = event.target.closest('a')
+    const opening = link && openLink?.(link.href)
+    if (!opening) return
+    event.preventDefault()
+    opening.then(ok => { if (!ok) link.textContent = link.href })
+  }
   entry.onclick = () => {
     get('pluginLog').open = !!info.available
     dialog.showModal()

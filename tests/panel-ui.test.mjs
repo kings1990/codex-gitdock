@@ -124,7 +124,7 @@ test('Avoid pulling the longer pane back when synchronizing horizontal scrolling
   assert.equal(left.scrollLeft, 50)
 })
 
-async function openPanel(t, call, { raw = false, session = 'example', storage } = {}) {
+async function openPanel(t, call, { raw = false, session = 'example', storage, openLink } = {}) {
   const { text } = await panelResource(resource.uri)
   const { window: w } = new JSDOM(text, {
     runScripts: 'dangerously',
@@ -138,7 +138,10 @@ async function openPanel(t, call, { raw = false, session = 'example', storage } 
           const reply = payload => win.dispatchEvent(new win.MessageEvent('message', {
             source: parent, origin: 'https://host.example', data: { jsonrpc: '2.0', ...payload }
           }))
-          if (method === 'ui/initialize') reply({ id, result: { hostContext: { locale: 'zh' } } })
+          if (method === 'ui/initialize') {
+            const hostCapabilities = openLink ? { openLinks: {} } : {}
+            reply({ id, result: { hostContext: { locale: 'zh' }, hostCapabilities } })
+          } else if (method === 'ui/open-link') reply({ id, result: openLink(params.url) })
           else if (method === 'ui/notifications/initialized') {
             reply({ method: 'ui/notifications/tool-result', params: { _meta: { 'git-dock/session': session } } })
           } else {
@@ -1206,6 +1209,45 @@ test('Complete push targets on the configured remote and auto-preview only the l
   await wait(() => $('body').textContent.includes('没有待推送的提交'))
   assert.equal(checks.length, 7)
   assert.equal($('push').dataset.state, undefined)
+})
+
+test('Format GitHub release notes and open links through the panel host only on click', async t => {
+  const repository = 'kings1990/codex-gitdock'
+  const url = 'https://github.com/' + repository
+  const opened = []
+  let notes = [
+    "## What's Changed",
+    '* Initial release by @kings1990 in ' + url + '/pull/1',
+    '* Fix `git status` for **large repos** in ' + url + '/pull/12',
+    '',
+    '**Full Changelog**: ' + url + '/compare/v0.1.0...v0.2.0'
+  ].join('\r\n')
+  const { $, wait } = await openPanel(t, ({ op }) => {
+    if (op === 'pluginUpdate') return { current: '0.1.0', latest: '0.2.0', available: true, repository, notes }
+    return { choices: [] }
+  }, { openLink(url) { opened.push(url); return {} } })
+  await wait(() => !$('pluginLog').hidden)
+  $('pluginUpdates').click()
+  const log = $('pluginNotes')
+  assert.ok($('pluginLog').open)
+  assert.equal(log.querySelector('h3')?.textContent, "What's Changed")
+  assert.equal(log.querySelectorAll('ul > li').length, 2)
+  assert.equal(log.querySelector('li code').textContent, 'git status')
+  assert.equal(log.querySelector('li strong').textContent, 'large repos')
+  assert.equal(log.querySelector('p strong').textContent, 'Full Changelog')
+  const links = [...log.querySelectorAll('a')]
+  assert.deepEqual(links.map(a => [a.textContent, a.href]), [
+    ['@kings1990', 'https://github.com/kings1990'],
+    ['#1', url + '/pull/1'], ['#12', url + '/pull/12'],
+    ['v0.1.0...v0.2.0', url + '/compare/v0.1.0...v0.2.0']
+  ])
+  assert.deepEqual(opened, [])
+  links[1].click()
+  assert.deepEqual(opened, [url + '/pull/1'])
+  notes = ''
+  $('checkPlugin').click()
+  await wait(() => $('pluginLog').hidden)
+  assert.equal(log.textContent, '')
 })
 
 test('Open modal and floating dialogs without triggering the close tooltip', async t => {

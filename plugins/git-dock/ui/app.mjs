@@ -587,7 +587,7 @@ async function refresh({ repoId = state?.repoId ?? 0, choice, treeId, renew = fa
   const disconnected = failure && (renew || failure.disconnected)
   $('pluginUpdates').disabled = !!disconnected
   if (!disconnected && !translateUpdates) {
-    translateUpdates = createUpdates(request, () => !!(loading || tasks.size || previews.size || editor?.dirty || state?.blocked), notify)
+    translateUpdates = createUpdates(request, () => !!(loading || tasks.size || previews.size || editor?.dirty || state?.blocked), notify, openLink)
   }
   if (failure) {
     if (disconnected) showStart([], true)
@@ -2336,5 +2336,5 @@ function setTheme(theme) {
 systemLight?.addEventListener?.('change', () => setTheme())
 setTheme()
 const language = initLanguage(changeLanguage)
-const { request, reconnect } = connect(language.setHostLocale, setTheme)
+const { request, reconnect, openLink } = connect(language.setHostLocale, setTheme)
 refresh()
