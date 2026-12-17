@@ -35,6 +35,20 @@ async function run(repo, op, data = {}) {
   return repo.execute(op, { revision: (await repo.state()).revision, ...data })
 }
 
+function mockCodex(t, dir, handler) {
+  const original = process.env.PATH
+  t.after(() => { process.env.PATH = original })
+  process.env.PATH = dir + delimiter + original
+  const script = `const fs = require('node:fs')
+    const args = process.argv.slice(2)
+    const prompt = fs.readFileSync(0, 'utf8')
+    ${handler}`
+  if (process.platform === 'win32') {
+    writeFileSync(join(dir, 'codex.cjs'), script)
+    writeFileSync(join(dir, 'codex.cmd'), '@node "%~dp0codex.cjs" %*')
+  } else writeFileSync(join(dir, 'codex'), '#!/usr/bin/env node\n' + script, { mode: 0o755 })
+}
+
 test('Generate a Codex subject only from checked changes without writing Git state', async t => {
   const { dir, root, git, write, seed } = fixture(t)
   seed()
@@ -51,22 +65,13 @@ test('Generate a Codex subject only from checked changes without writing Git sta
   const part = { ...file('a'), partial: { patchId, rows: [row] } }
   const data = { revision, files: [part, file('new file')], locale: 'zh-CN', confirmed: true }
   const generate = overrides => repo.execute('generateCommitMessage', { ...data, ...overrides })
-  const original = process.env.PATH
-  t.after(() => { process.env.PATH = original })
-  process.env.PATH = dir + delimiter + original
-  const script = `const fs = require('node:fs')
-    const args = process.argv.slice(2)
-    const prompt = fs.readFileSync(0, 'utf8')
+  mockCodex(t, dir, `
     fs.writeFileSync(__dirname + '/call.json', JSON.stringify({ args, prompt, cwd: process.cwd() }))
     if (prompt.includes('simulate failure')) {
       console.error('sensitive stderr')
       process.exit(1)
     }
-    fs.writeFileSync(args[args.indexOf('-o') + 1], prompt.includes('invalid response') ? ' ' : 'feat: 添加示例\\n')`
-  if (process.platform === 'win32') {
-    writeFileSync(join(dir, 'codex.cjs'), script)
-    writeFileSync(join(dir, 'codex.cmd'), '@node "%~dp0codex.cjs" %*')
-  } else writeFileSync(join(dir, 'codex'), '#!/usr/bin/env node\n' + script, { mode: 0o755 })
+    fs.writeFileSync(args[args.indexOf('-o') + 1], prompt.includes('invalid response') ? ' ' : 'feat: 添加示例\\n')`)
 
   const status = git('status', '--porcelain')
   const head = git('rev-parse', 'HEAD')
@@ -103,6 +108,62 @@ test('Generate a Codex subject only from checked changes without writing Git sta
   }
   write('a', 'updated')
   await assert.rejects(generate(), /变化/)
+})
+
+test('Batch large Codex selections and combine all summaries into one subject', async t => {
+  const { dir, root, write, seed } = fixture(t)
+  seed()
+  mockCodex(t, dir, `
+    const final = prompt.startsWith('Write a single Conventional Commits')
+    const response = final ? 'feat: combine changes' : 'summary-' + process.pid
+    fs.appendFileSync(__dirname + '/requests', JSON.stringify({ prompt, response }) + '\\n')
+    if (prompt.includes('reject-batch')) process.exit(1)
+    fs.writeFileSync(args[args.indexOf('-o') + 1], response)`)
+
+  for (let i = 0; i < 105; i++) write('file-' + i, 'item-' + i + ';')
+  write('a', 'first\ninclude-this\nprivate-line\n')
+  write('b', 'unchecked-file')
+  write('non-utf8', Buffer.from([255, 254, 65, 66]))
+  write('many-lines', 'one\n'.repeat(4100) + 'after-preview\n')
+  write('long-line', 'start-long' + '中🌟'.repeat(42000) + 'end-long\n')
+  write('huge', 'start-huge\n' + 'x\n'.repeat(550000) + 'end-huge\n')
+  const repo = await Repository.open(root)
+  const { revision, files } = await repo.state()
+  const { patchId, patch } = await repo.diff({ path: 'a' })
+  const selected = files.filter(f => f.path !== 'b')
+  selected.find(f => f.path === 'a').partial = { patchId, rows: [patch.split('\n').indexOf('+include-this')] }
+  const result = await repo.execute('generateCommitMessage', { revision, files: selected, confirmed: true, locale: 'en' })
+  assert.deepEqual(result, { message: 'feat: combine changes' })
+  const requests = readFileSync(join(dir, 'requests'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.ok(requests.length >= 3)
+  const final = requests.pop().prompt
+  assert.match(final, /Conventional Commits/)
+  assert.match(final, /English/)
+  const input = requests.map(r => r.prompt).join('\n')
+  for (const { prompt, response } of requests) {
+    assert.ok(Buffer.byteLength(prompt) <= 128 * 1024)
+    assert.ok(final.includes(response))
+  }
+  for (let i = 0; i < 105; i++) assert.ok(input.includes('item-' + i + ';'))
+  for (const marker of ['+include-this', 'after-preview', 'start-long', 'end-long', 'start-huge', 'end-huge']) {
+    assert.ok(input.includes(marker), marker)
+  }
+  assert.doesNotMatch(input + final, /private-line|unchecked-file|\uFFFD/)
+  assert.doesNotMatch(final, /include-this|start-long/)
+  assert.match(input, /non-utf8/)
+
+  write('fail', 'reject-batch')
+  const next = await repo.state()
+  const filesToSend = ['long-line', 'fail'].map(path => next.files.find(f => f.path === path))
+  const log = join(dir, 'requests')
+  const before = readFileSync(log, 'utf8').length
+  await assert.rejects(repo.execute('generateCommitMessage', {
+    revision: next.revision, files: filesToSend, confirmed: true
+  }), /Codex 生成失败/)
+  const failed = readFileSync(log, 'utf8').slice(before)
+  assert.match(failed, /start-long/)
+  assert.match(failed, /reject-batch/)
+  assert.doesNotMatch(failed, /Conventional Commits/)
 })
 
 test('Preview untracked files and inspect the initial commit and history for unusual paths', async t => {

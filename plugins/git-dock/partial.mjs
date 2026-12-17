@@ -16,7 +16,7 @@ export async function workingDiff(repo, path, layer) {
   return fileDiff(repo, head, file, layer || (file.dual ? 'index' : 'all'))
 }
 
-export async function fileDiff(repo, head, file, source) {
+export async function readFileDiff(repo, head, file, source, maxBuffer) {
   const { path } = file
   let args
   if (source === 'index') {
@@ -28,7 +28,11 @@ export async function fileDiff(repo, head, file, source) {
   } else {
     args = ['diff', ...diffFlags, ...(source === 'work' ? [] : [head || await emptyTree(repo)]), '--', path]
   }
-  const raw = await repo.git(args, { allow: args.includes('--no-index') ? [1] : [], binary: true, preview: true })
+  return repo.git(args, { allow: args.includes('--no-index') ? [1] : [], binary: true, preview: true, maxBuffer })
+}
+
+export async function fileDiff(repo, head, file, source) {
+  const raw = await readFileDiff(repo, head, file, source)
   const text = raw.toString()
   const patch = text.slice(0, 240000).split('\n', 3500).join('\n')
   const truncated = patch.length < text.length || raw.length >= 1024 * 1024

@@ -49,7 +49,7 @@ export function connect(setHostLocale, setTheme) {
     return new Promise((resolve, reject) => {
       const id = ++seq
       const authorizing = method === 'ui/initialize' || params?.name === 'open_git_dock'
-      const slow = ['push', 'deleteRemote', 'pullMerge', 'pullRebase', 'checkoutUpdate', 'update', 'cherryPickMany', 'rebase', 'checkoutRebase']
+      const slow = ['generateCommitMessage', 'push', 'deleteRemote', 'pullMerge', 'pullRebase', 'checkoutUpdate', 'update', 'cherryPickMany', 'rebase', 'checkoutRebase']
       const timer = setTimeout(() => {
         pending.delete(id)
         reject(new Error(authorizing ? '未收到 Codex 面板授权，请重新打开标签页。' : '操作未及时返回，请刷新确认仓库状态，不要重复提交。'))

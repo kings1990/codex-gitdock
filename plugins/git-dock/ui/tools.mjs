@@ -322,13 +322,18 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     success: '已推送至 {0}'
   }
 
+  function isDefaultPush(s, { ref, remote, target }) {
+    return (!ref || ref === 'refs/heads/' + s.branch) && (!target || (remote === s.pushRemote && target === s.pushTarget))
+  }
+
   function savedPush(s) {
     const key = draftKey(s)
     const pending = pushes.get(key)
     if (!pending) return {}
     const { ref, remote, target, revision, oid } = pending
     const chosen = ref && s.refs.find(r => r.ref === ref)
-    if ((ref && !chosen) || (remote && !s.remotes.some(r => r.name === remote))) {
+    const synced = pending.status === 'ready' && pending.pushAhead > 0 && s.pushAhead === 0 && isDefaultPush(s, pending)
+    if (synced || (ref && !chosen) || (remote && !s.remotes.some(r => r.name === remote))) {
       pushes.delete(key)
       return {}
     }
@@ -342,8 +347,9 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     const s = getState()
     if (!s) return
     const node = $('push')
-    const { chosen, pending } = savedPush(s)
-    const status = node.disabled && pending?.status !== 'pushing' ? undefined : pending?.status
+    const { chosen, pending = {} } = savedPush(s)
+    const status = node.disabled && pending.status !== 'pushing' ? undefined
+      : pending.status || (s.pushAhead > 0 ? 'pending' : undefined)
     if (node.dataset.state !== status) {
       if (status) node.dataset.state = status
       else delete node.dataset.state
@@ -353,9 +359,14 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
       if (!node.disabled) setTip(node, t(node.dataset.hint))
       return
     }
+    if (status === 'pending' && s.pushAhead > 0 && isDefaultPush(s, pending)) {
+      setTip(node, t('有 {0} 个提交待推送', s.pushAhead) + ' · ' + s.pushRemote + '/' + s.pushTarget)
+      return
+    }
     const branch = chosen?.name || s.branch
     const route = pending.target ? ' · ' + branch + ' → ' + pending.remote + '/' + pending.target : ''
-    setTip(node, t(pushHints[status], pending.destination) + route)
+    const count = pending.count ? ' · ' + t('有 {0} 个提交待推送', pending.count) : ''
+    setTip(node, t(pushHints[status], pending.destination) + count + route)
   }
 
   function rememberPush(s, value) {
@@ -431,14 +442,20 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
       preview.textContent = t('正在检查远端…') + ' ' + t('可关闭窗口，稍后点击工具栏的「推送」查看结果。')
       const pending = cached || {
         ref: source.ref, oid: s.head, remote, target: branch, revision: state.revision, status: 'checking',
+        pushAhead: state.pushAhead,
         promise: run(state, 'pushPreview', { ...source, remote, target: branch }, '正在检查远端…')
       }
       if (!cached) rememberPush(state, pending)
       try {
         const result = await pending.promise
         const ready = result.commits.length > 0 && s.head === result.tip
-        if (ready) pending.status = 'ready'
-        else if (pushes.get(draftKey(state)) === pending) pushes.delete(draftKey(state))
+        if (ready) {
+          pending.status = 'ready'
+          pending.count = result.count
+        } else if (pushes.get(draftKey(state)) === pending) {
+          pushes.delete(draftKey(state))
+          if (result.tip === state.head && !result.commits.length && isDefaultPush(state, pending)) state.pushAhead = 0
+        }
         if (!current(token)) return
         plan = { ...source, remote, target: branch, base: result.base, reviewId: result.reviewId, confirmed: true }
         preview.replaceChildren()
@@ -930,14 +947,6 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     } catch (err) { box.append(note(localMessage(err.message), 'danger')) }
   }
 
-  function confirmGeneration(files, hidden, send) {
-    const box = page(t('用 Codex 生成提交信息'), t('发送并生成'), send)
-    box.append(note(t('将勾选的文件路径和差异发送给 Codex。请勿包含密钥等敏感信息。'), 'caution'))
-    if (hidden) box.append(note(t('包含筛选隐藏的 {0} 个文件', hidden), 'caution'))
-    box.append(fileList(files, f => api('diff', { path: f.path, layer: 'all' })),
-      note(t('在此面板中，该仓库下次点击将直接生成，除非有隐藏的勾选项。')))
-  }
-
   async function recentMessages() {
     const box = page(t('最近提交信息'), null)
     const source = getState()
@@ -1032,6 +1041,6 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
   $('trees').onclick = treeDialog
   $('recentMessages').onclick = recentMessages
   $('commitIndex').onclick = () => review(false, 'commitIndex')
-  return { review, confirmGeneration, originalFiles, undoCommit, revertCommit, createTag, resetSoft, pushDialog, compareBranch, compareWorktree, branchDialog, manageBranch, historyActions,
+  return { review, originalFiles, undoCommit, revertCommit, createTag, resetSoft, pushDialog, compareBranch, compareWorktree, branchDialog, manageBranch, historyActions,
     attachDiff, stagingLayer, lineTools, stagedFiles, warning, showPush, rememberPush, resumePush, updateDialog, compareCommits, pickCommits }
 }

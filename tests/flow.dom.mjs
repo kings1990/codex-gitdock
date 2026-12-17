@@ -753,7 +753,9 @@ try {
     assert.match(txt('tree'), /权限/)
     assert.equal($('commit').disabled, false)
   }
-  for (const id of ['branch', 'push', 'newList', 'moveFiles', 'shelve', 'stash', 'both']) {
+  assert.equal($('push').dataset.state, 'pending')
+  assert.match($('push').dataset.tip, /Commits to push: 1.*origin\/main/)
+  for (const id of ['branch', 'newList', 'moveFiles', 'shelve', 'stash', 'both']) {
     assert.equal(style(id).color, style('refresh').color, id)
   }
   assert.notEqual(style('rollback').color, style('refresh').color)
@@ -844,7 +846,8 @@ try {
   assert.equal($('dialog').open, false)
   assert.equal($('message').value, '主面板提交说明')
   assert.equal($('followUps'), null)
-  assert.equal($('push').dataset.state, undefined)
+  assert.equal($('push').dataset.state, 'pending')
+  assert.match($('push').dataset.tip, /有 1 个提交待推送/)
   assert.equal(git('log', '-1', '--format=%s'), 'initial')
   assert.equal(txt('count'), '已选 1 / 2')
   if (!detached) assert.equal(w.localStorage.getItem(mainDraft), '主面板提交说明')
@@ -981,7 +984,11 @@ try {
     $('body').querySelector('[data-ref="refs/heads/feature/v1/OMS-9514"]').click()
     assert.ok($('ok').disabled)
   })
-  await wait(() => txt('tracking') === 'origin/main' && !$('push').disabled, 'push to finish')
+  await wait(() => txt('sync') && !$('push').disabled, 'push to finish')
+  assert.equal(git('rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/main')
+  const footer = w.document.querySelector('footer').textContent
+  assert.ok(!footer.includes(git('rev-parse', '--show-toplevel')))
+  assert.ok(!footer.includes('origin/main'))
   assert.equal($('push').dataset.state, 'success')
   assert.match($('push').dataset.tip, /已推送至 origin\/main/)
   assert.ok($('dialog').open && !$('ok').disabled && !$('manageBranch').disabled)
@@ -1422,7 +1429,7 @@ try {
   })
   await wait(() => idle() && txt('branch') === 'new/topic', 'the tracking branch to be created and checked out')
   assert.equal($('message').value, '')
-  assert.equal(txt('tracking'), 'origin/new/topic')
+  assert.equal(git('rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/new/topic')
   $('branch').click()
   searchBranches('feature/test')
   findBranch('refs/heads/feature/test').click()
@@ -1435,7 +1442,7 @@ try {
   assert.equal(txt('ok'), 'Switch to local branch')
   $('ok').click()
   await wait(() => idle() && txt('branch') === 'new/topic', 'reuse of the existing tracking branch')
-  assert.equal(txt('tracking'), 'origin/new/topic')
+  assert.equal(git('rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/new/topic')
   language('zh-CN')
   const switchLocal = name => {
     $('branch').click()
@@ -1598,7 +1605,8 @@ try {
   assert.ok($('body').querySelector('.push-tree [aria-label="next.txt"]'))
   $('dismissPush').click()
   assert.equal($('dialog').open, false)
-  assert.equal($('push').dataset.state, undefined)
+  assert.equal($('push').dataset.state, 'pending')
+  assert.match($('push').dataset.tip, /有 1 个提交待推送.*origin\/main/)
   assert.equal(git('--git-dir', remote, 'rev-parse', 'main'), git('rev-parse', 'update-peer'))
 
   $('workTab').click()
@@ -1617,6 +1625,8 @@ try {
   assert.match(txt('body'), /src\/sample/)
   $('ok').click()
   await wait(() => idle() && git('log', '-1', '--format=%s') === 'index only' && $('commitIndex').hidden, 'the staged version to be committed')
+  assert.equal($('push').dataset.state, 'pending')
+  assert.match($('push').dataset.tip, /有 2 个提交待推送/)
   fill($('message'), '普通草稿')
   $('amendQuick').click()
   await wait(() => $('message').value === 'index only', 'the inline amend message')

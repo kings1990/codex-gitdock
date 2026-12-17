@@ -210,12 +210,9 @@ test('Generate editable messages in the background, protecting drafts and reject
   const check = name => $('tree').querySelector('input[aria-label$=" ' + name + '"]').click()
   assert.ok(generate.disabled)
   check('one')
+  assert.match(generate.dataset.tip, /发送.*1.*Codex/)
   generate.click()
-  assert.ok($('dialog').open && $('body').textContent.includes('one'))
-  assert.equal(calls.length, 0)
-  $('cancel').click()
-  generate.click()
-  $('ok').click()
+  assert.ok(!$('dialog').open)
   await wait(() => calls.length === 1)
   const { data } = calls[0]
   assert.ok(data.confirmed && data.revision === 'rev' && data.locale === 'zh-CN')
@@ -248,10 +245,11 @@ test('Generate editable messages in the background, protecting drafts and reject
   assert.ok($('messageSuggestion').hidden)
   $('filter').value = 'one'
   $('filter').oninput()
+  assert.match(generate.dataset.tip, /hidden.*1/i)
   generate.click()
-  assert.ok($('dialog').open && $('body').textContent.includes('two'))
-  $('ok').click()
+  assert.ok(!$('dialog').open)
   await wait(() => calls.length === 4)
+  assert.deepEqual(Array.from(calls[3].data.files, f => f.path), ['one', 'two'])
   calls[3].reject(new Error('generation failed'))
   await wait(() => $('toast').textContent.includes('generation failed'))
   assert.ok(!generate.disabled && !$('commit').disabled)
@@ -598,6 +596,115 @@ test('Keep the first checkbox click intact when focus checks for external change
   pointer('pointercancel')
   await wait(() => $('total').textContent === '1')
   assert.ok(checkbox().checked)
+})
+
+test('A regular commit marks Push without checking the remote, including after reopening and switching branches', async t => {
+  const repo = { id: 0, name: 'demo', root: '/demo' }
+  let branch = 'main', commits = 0, checks = 0, pushes = 0
+  function call({ op }) {
+    if (op === 'state') {
+      const ahead = branch === 'main' ? commits - pushes : 0
+      return {
+        ...repo, repoId: 0, repositories: [repo], revision: branch + commits, branch, head: 'abc' + commits,
+        files: commits ? [] : [{ path: 'a', status: '.M', stamp: '1' }], lists: [], refs: [],
+        remotes: [{ name: 'origin' }], remote: 'origin', target: branch, upstream: 'origin/' + branch,
+        pushRemote: 'origin', pushTarget: branch, ahead, pushAhead: ahead, behind: 0
+      }
+    }
+    if (op === 'diff') return { patch: '', layer: 'all' }
+    if (op === 'commit') {
+      commits++
+      return { notice: 'committed' }
+    }
+    if (op === 'pushPreview') {
+      checks++
+      return { base: 'abc0', tip: 'abc1', count: 1, commits: [{ hash: 'abc1', subject: 'local' }], files: [] }
+    }
+    if (op === 'push') {
+      pushes++
+      return { notice: 'pushed' }
+    }
+    if (op === 'job') return { commands: [] }
+    throw new Error(op)
+  }
+  const first = await openPanel(t, call)
+  await first.wait(() => first.$('tree').querySelector('.file-row input'))
+  assert.equal(first.$('push').dataset.state, undefined)
+  first.$('tree').querySelector('.file-row input').click()
+  first.$('message').value = 'local'
+  first.$('message').dispatchEvent(new first.w.Event('input'))
+  first.$('commit').click()
+  await first.wait(() => commits && !first.$('push').disabled)
+  assert.equal(first.$('push').dataset.state, 'pending')
+  assert.match(first.$('push').dataset.tip, /有 1 个提交待推送.*origin\/main/)
+  assert.ok(!first.$('dialog').open)
+
+  const { w, $, wait } = await openPanel(t, call)
+  w.HTMLDialogElement.prototype.showModal = w.HTMLDialogElement.prototype.show = function () { this.open = true }
+  w.HTMLDialogElement.prototype.close = function () { this.open = false }
+  const push = $('push')
+  await wait(() => !push.disabled)
+  assert.equal(push.dataset.state, 'pending')
+  assert.equal(push.getAttribute('aria-label'), push.dataset.tip)
+  branch = 'other'
+  $('refresh').click()
+  await wait(() => !push.disabled && $('branch').textContent === branch)
+  assert.equal(push.dataset.state, undefined)
+  assert.equal(push.dataset.tip, push.dataset.hint)
+  branch = 'main'
+  $('refresh').click()
+  await wait(() => !push.disabled && $('branch').textContent === branch)
+  assert.equal(push.dataset.state, 'pending')
+  assert.equal(checks, 0)
+  push.click()
+  await wait(() => push.dataset.state === 'ready' && !$('ok').disabled)
+  assert.equal(checks, 1)
+  assert.equal(pushes, 0)
+  $('ok').click()
+  await wait(() => push.dataset.state === 'success')
+  assert.equal(pushes, 1)
+  await wait(() => !push.dataset.state)
+  assert.equal(push.dataset.tip, push.dataset.hint)
+})
+
+test('Reconcile the Push dot with a refreshed tracking ref or an empty preview of the default destination', async t => {
+  const repo = { id: 0, name: 'demo', root: '/demo' }
+  let ahead = 3, synced = false
+  const { w, $, wait } = await openPanel(t, ({ op }) => {
+    if (op === 'state') return {
+      ...repo, repoId: 0, repositories: [repo], revision: 'test', branch: 'main', head: 'abc',
+      remotes: [{ name: 'origin' }], pushRemote: 'origin', pushTarget: 'main', pushAhead: ahead,
+      files: [], lists: [], refs: []
+    }
+    if (op === 'pushPreview') return synced
+      ? { base: 'abc', tip: 'abc', commits: [], count: 0, files: [] }
+      : { base: 'old', tip: 'abc', commits: [{ hash: 'abc', subject: 'local' }], count: 1, files: [] }
+    if (op === 'job') return { commands: [] }
+    throw new Error(op)
+  })
+  w.HTMLDialogElement.prototype.showModal = w.HTMLDialogElement.prototype.show = function () { this.open = true }
+  w.HTMLDialogElement.prototype.close = function () { this.open = false }
+  const push = $('push')
+  await wait(() => !push.disabled)
+  assert.match(push.dataset.tip, /有 3 个提交待推送/)
+  push.click()
+  await wait(() => push.dataset.state === 'ready')
+  assert.match(push.dataset.tip, /有 1 个提交待推送/)
+  $('back').click()
+  ahead = 0
+  $('refresh').click()
+  await wait(() => !push.disabled)
+  assert.equal(push.dataset.state, undefined)
+
+  ahead = 2
+  synced = true
+  $('refresh').click()
+  await wait(() => !push.disabled)
+  assert.match(push.dataset.tip, /有 2 个提交待推送/)
+  push.click()
+  await wait(() => $('body').textContent.includes('没有待推送的提交'))
+  $('back').click()
+  assert.equal(push.dataset.state, undefined)
 })
 
 test('Complete push targets on the configured remote and auto-preview only the latest selection', async t => {

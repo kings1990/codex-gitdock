@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 import { checkSystemPaths, editList, ignored, isSystemFile, organize, selection } from './changes.mjs'
 import { park, preview, removeShelf, restore, saved, staged, stashProblem } from './saved.mjs'
 import { check, descriptors, diffFlags, fileInput, hashPattern, pathspec, split0, stale, validPath } from './git-utils.mjs'
-import { compare, deleteRemote, push, pushDefaults, pushPreview, rangeDiff, rangeLog } from './sync.mjs'
+import { compare, deleteRemote, outgoingCount, push, pushDefaults, pushPreview, rangeDiff, rangeLog } from './sync.mjs'
 import { branchWrite, branchWrites, compareWorktree, rebase, selectedBranch } from './branch-ops.mjs'
 import { stageLines, workingDiff } from './partial.mjs'
 import { editFile, saveFile } from './editing.mjs'
@@ -90,7 +90,8 @@ function environment() {
   return env
 }
 
-function git(cwd, args, { input, allow = [], network = false, preview = false, binary = false, indexFile, hookEnv } = {}) {
+function git(cwd, args, { input, allow = [], network = false, preview = false, binary = false, indexFile, hookEnv,
+  maxBuffer = preview ? 1024 * 1024 : 32 * 1024 * 1024 } = {}) {
   const env = environment()
   const command = trackCommand(args)
   if (indexFile) env.GIT_INDEX_FILE = indexFile
@@ -99,8 +100,7 @@ function git(cwd, args, { input, allow = [], network = false, preview = false, b
     const child = execFile('git', [
       '--no-pager', '--literal-pathspecs', '-c', 'core.quotePath=false', '-c', 'color.ui=false',
       '-c', 'log.showSignature=false', ...args
-    ], { cwd, env, windowsHide: true, encoding: binary ? 'buffer' : 'utf8', timeout: network ? 120000 : 45000,
-      maxBuffer: preview ? 1024 * 1024 : 32 * 1024 * 1024 },
+    ], { cwd, env, windowsHide: true, encoding: binary ? 'buffer' : 'utf8', timeout: network ? 120000 : 45000, maxBuffer },
     (error, stdout, stderr) => {
       const stopped = command?.end(error?.code ?? 0)
       if (stopped) return reject(stopped)
@@ -291,8 +291,9 @@ export class Repository {
     const revision = digest([this.root, this.dir, s.head, s.branch, s.upstream, remote, target, remotes, lists, defaults, gone])
     const operation = ['rebase-merge', 'rebase-apply', 'sequencer', 'BISECT_START',
       'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'].find(f => existsSync(join(this.dir, f)))
-    const [recent] = await Promise.all([
+    const [recent, pushAhead] = await Promise.all([
       includeRecent ? this.recentBranches(s.branch, refs) : [],
+      includeRecent && remotes.some(r => r.name === defaults.pushRemote) ? outgoingCount(this, s, refs, defaults) : null,
       annotate(this.root, s.files)
     ])
     if (includeRecent) await this.markRenames(s.files)
@@ -304,7 +305,7 @@ export class Repository {
     const operationToken = blocked ? digest([revision, operation, marker, s.files.map(f => f.stamp)]) : ''
     return { ...s, name: basename(this.root), root: this.root, linked: this.dir !== this.common,
       lists: lists.map(l => l.name), refs, recent, remotes, remote, target, revision, blocked,
-      operation, operationToken, gone, fingerprint: includeRecent ? fingerprint(s, refs) : undefined, ...defaults }
+      operation, operationToken, gone, pushAhead, fingerprint: includeRecent ? fingerprint(s, refs) : undefined, ...defaults }
   }
 
   async probe(previous) {

@@ -175,9 +175,9 @@ Checking a file selects its entire working copy. Unrelated staged changes stay s
 
 ### Generate a commit message with Codex
 
-Check files or individual changes and click the sparkle icon (**Generate commit message with Codex**) below the message. Review what will be sent the first time you use it for this repository in the panel. Later clicks generate directly unless a filter hides checked files, in which case GitDock asks again.
+Check files or individual changes and click the sparkle icon (**Generate commit message with Codex**) below the message. Generation starts immediately, including checked files hidden by filters. Hover over the icon to see the counts. For large changes, GitDock automatically analyzes batches in the background and combines them into one subject without changing your selection.
 
-GitDock uses your signed-in `codex exec` to send checked paths and diffs to Codex. Whole-file diffs include context. For partial selections, only checked additions and deletions are sent. Do not select changes containing secrets. Generation runs in a separate ephemeral, read-only session without your `config.toml`. It does not send your draft, stage files, commit, or push.
+GitDock uses your signed-in `codex exec` to send checked paths and diffs to Codex. Whole-file diffs include context; very large diffs are sampled. For partial selections, only checked additions and deletions are sent. Do not select changes containing secrets. Generation runs in a separate ephemeral, read-only session without your `config.toml`. It does not send your draft, stage files, commit, or push.
 
 The Conventional Commits subject follows the panel language. It fills an empty field automatically. If you already have a draft or type while waiting, preview the suggestion and choose whether to replace the draft or dismiss it. Click the sparkle again to regenerate. This feature is for new commits, not amendments.
 
@@ -209,7 +209,9 @@ If updating, switching, or merging could overwrite local changes, GitDock stops 
 
 **Commit & Push** uses the same scope checks as **Commit**. After a successful commit it checks the remote and opens the preview. Nothing is pushed until you click **Confirm push**.
 
-Closing the preview does not stop the remote check. Return to the original repository and branch and click **Push** in the toolbar to check progress or reopen a valid preview. A blue dot marks a pending push. An orange exclamation mark means the check or push failed. Expand the destination details to **Discard preview**.
+After a regular **Commit**, a blue dot on **Push** indicates outgoing commits on the current branch. Hover to see the count and default push destination. GitDock recalculates the count when you switch branches or reopen the panel, using local tracking data without contacting the remote. For a new branch with no corresponding remote-tracking ref, only commits not reachable from any known remote branch count.
+
+Closing the preview does not stop the remote check. Return to the original repository and branch and click **Push** to check progress or reopen a valid preview. An orange exclamation mark means the check or push failed. Expand the destination details to **Discard preview**. The blue dot remains if there are still outgoing commits.
 
 If the current upstream rejects the push, choose **Update and preview again** in the push dialog. Resolve any conflicts, review the destination, and click **Confirm push**. GitDock never force pushes.
 

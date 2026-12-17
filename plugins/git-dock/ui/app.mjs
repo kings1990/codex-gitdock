@@ -189,12 +189,11 @@ function showAmendFiles() {
 }
 $('amendInfo').querySelector('details').ontoggle = showAmendFiles
 
-const approvedRoots = new Set()
 let generation
 
 const sameSelection = files => files.length === selected.size && files.every(f => selected.get(f.path) === f)
 
-function generationControls(locked) {
+function generationControls(locked, hidden) {
   if (generation && (amendment || state.blocked || generation.revision !== state.revision || !sameSelection(generation.files))) {
     generation = null
   }
@@ -203,8 +202,9 @@ function generationControls(locked) {
   generate.disabled = locked || pending || !!amendment || !selected.size
   generate.setAttribute('aria-busy', String(pending))
   $('generationStatus').textContent = pending ? t('生成中…') : ''
-  const reason = amendment ? t('仅支持生成新提交的说明') : !selected.size ? t('请先勾选文件') : ''
-  setTip(generate, pending ? t('正在用 Codex 生成提交信息…') : t('用 Codex 生成提交信息') + (reason ? ' · ' + reason : ''))
+  const scope = amendment ? t('仅支持生成新提交的说明') : !selected.size ? t('请先勾选文件') :
+    t('发送勾选的 {0} 个文件的路径和差异给 Codex', selected.size) + (hidden ? ' · ' + t('包含筛选隐藏的 {0} 个文件', hidden) : '')
+  setTip(generate, pending ? t('正在用 Codex 生成提交信息…') : t('用 Codex 生成提交信息') + ' · ' + scope)
   $('messageSuggestion').hidden = !generation?.message
   $('applySuggestion').disabled = locked
 }
@@ -223,32 +223,24 @@ $('dismissSuggestion').onclick = () => {
   generation = null
   controls()
 }
-$('generateMessage').onclick = () => {
-  const files = [...selected.values()]
-  const hidden = hiddenCount()
-  const send = async () => {
-    if ($('generateMessage').disabled || !sameSelection(files)) return
-    const { root, revision } = state
-    approvedRoots.add(root)
-    const task = { files, revision }
-    generation = task
+$('generateMessage').onclick = async () => {
+  if ($('generateMessage').disabled) return
+  const task = { files: [...selected.values()], revision: state.revision }
+  generation = task
+  controls()
+  try {
+    const result = await api('generateCommitMessage', { ...task, confirmed: true, locale: document.documentElement.lang })
+    if (generation !== task) return
+    task.message = result.message
+    if (!$('message').value && !task.edited && !writeLocked()) applySuggestion()
+    else $('suggestedMessage').textContent = task.message
+  } catch (err) {
+    if (generation !== task) return
+    generation = null
+    notify(err.message, true)
+  } finally {
     controls()
-    try {
-      const result = await api('generateCommitMessage', { files, revision, confirmed: true, locale: document.documentElement.lang })
-      if (generation !== task) return
-      task.message = result.message
-      if (!$('message').value && !task.edited && !writeLocked()) applySuggestion()
-      else $('suggestedMessage').textContent = task.message
-    } catch (err) {
-      if (generation !== task) return
-      generation = null
-      notify(err.message, true)
-    } finally {
-      controls()
-    }
   }
-  if (approvedRoots.has(state.root) && !hidden) return send()
-  workbench.confirmGeneration(selectedFiles(), hidden, send)
 }
 
 function controls() {
@@ -262,7 +254,6 @@ function controls() {
   const loadingMessage = amending && !amendment.detail
   $('message').readOnly = loadingMessage
   $('recentMessages').disabled = !state.head || loadingMessage
-  generationControls(locked)
   $('amendInfo').hidden = !amending
   if (amending) {
     const summary = $('amendInfo').querySelector('summary')
@@ -281,6 +272,7 @@ function controls() {
   $('newList').disabled = locked
   $('commitIndex').disabled = locked || amending || !fileCounts.staged
   const hidden = hiddenCount()
+  generationControls(locked, hidden)
   const visible = selected.size - hidden
   const parts = [...selected.values()].filter(f => f.partial)
   const visibleParts = parts.some(f => matchesFilter(f.path))
@@ -365,12 +357,9 @@ function renderState(previous, savedLayer) {
     return option
   }))
   picker.value = String(s.repoId)
-  $('location').textContent = (s.linked ? 'Worktree · ' : '') + s.root
-  $('location').title = s.root + ' · ' + t('使用同一目录的会话共享文件、暂存区与分支')
   $('project').title = s.root
   $('branch').querySelector('span').textContent = s.branch || 'HEAD ' + s.head.slice(0, 7)
   setTip($('branch'), t('分支与标签') + ' · ' + (s.branch || t('分离的 HEAD')))
-  $('tracking').textContent = s.upstream || (s.remotes.length ? t('未跟踪远端分支') : t('本地仓库'))
   $('sync').textContent = !s.upstream ? '' : s.gone ? t('上游缺失') : s.ahead === null ? t('未知') : '↑ ' + s.ahead + '   ↓ ' + s.behind
   $('sync').title = t('本地领先 / 落后上游 · 以最近一次抓取为准')
   $('branchSync').textContent = $('sync').textContent
@@ -480,7 +469,7 @@ function showStart(choices = [], disconnected = false) {
     generation = null
     state = null
     $('trees').disabled = $('activity').disabled = true
-    for (const id of ['location', 'tracking', 'sync']) $(id).textContent = ''
+    $('sync').textContent = ''
     $('warning').hidden = $('toast').hidden = true
   }
   startChoices = choices
