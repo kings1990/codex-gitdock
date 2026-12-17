@@ -1,16 +1,29 @@
-[English](./README.md) · **简体中文**
+<h1 align="center">
+  <img src="./docs/gitdock.svg" width="420" alt="Codex GitDock">
+</h1>
 
-![Git](./plugins/git-dock/ui/mark.svg)
+<p align="center"><strong>在 Codex 侧边面板里审阅差异、按行拆分提交、预览推送。</strong></p>
 
-# Codex GitDock
+<p align="center">
+  <img src="https://img.shields.io/badge/Node.js-20%2B-328353?style=flat-square" alt="Node.js 20+">
+  <img src="https://img.shields.io/badge/Git-2.37%2B-526480?style=flat-square" alt="Git 2.37+">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-366bdd?style=flat-square" alt="MIT 许可证"></a>
+</p>
 
-![Windows, macOS, Linux](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20%7C%20macOS%20%7C%20Linux-366bdd?style=flat-square) ![Node.js 20+](https://img.shields.io/badge/Node.js-20%2B-328353?style=flat-square) ![Git 2.37+](https://img.shields.io/badge/Git-2.37%2B-e44c30?style=flat-square) [![MIT 许可证](https://img.shields.io/badge/License-MIT-366bdd?style=flat-square)](./LICENSE)
+<p align="center">
+  <a href="#安装插件">安装插件</a> ·
+  <a href="#更新插件">更新插件</a> ·
+  <a href="#打开-gitdock">打开 GitDock</a> ·
+  <a href="#主要功能">主要功能</a> ·
+  <a href="./docs/features.zh-CN.md">功能指南</a> ·
+  <a href="./docs/features.zh-CN.md#常见问题">常见问题</a>
+</p>
 
-在 Codex 侧边面板里审阅差异、按行拆分提交、预览推送。
+<p align="center"><a href="./README.md">English</a> · <strong>简体中文</strong></p>
 
-[安装插件](#安装插件) · [更新插件](#更新插件) · [打开 GitDock](#打开-gitdock) · [主要功能](#主要功能) · [功能指南](./docs/features.zh-CN.md) · [常见问题](./docs/features.zh-CN.md#常见问题)
-
-![GitDock 操作演示](./screenshot/getstarted_zh.gif)
+<p align="center">
+  <img src="./screenshot/getstarted_zh.gif" width="100%" alt="GitDock 操作演示">
+</p>
 
 ## 安装插件
 
@@ -55,4 +68,9 @@ Codex GitDock 采用 [MIT 许可证](./LICENSE)。
 
 ---
 
-[更新与卸载](./docs/features.zh-CN.md#更新与卸载) · [操作保护](./docs/features.zh-CN.md#操作保护) · [开发与验证](./docs/features.zh-CN.md#开发与验证) · [分支与发布策略](./CONTRIBUTING.zh-CN.md)
+<p align="center">
+  <a href="./docs/features.zh-CN.md#更新与卸载">更新与卸载</a> ·
+  <a href="./docs/features.zh-CN.md#操作保护">操作保护</a> ·
+  <a href="./docs/features.zh-CN.md#开发与验证">开发与验证</a> ·
+  <a href="./CONTRIBUTING.zh-CN.md">分支与发布策略</a>
+</p>

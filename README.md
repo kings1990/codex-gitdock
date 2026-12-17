@@ -1,16 +1,29 @@
-**English** · [简体中文](./README.zh-CN.md)
+<h1 align="center">
+  <img src="./docs/gitdock.svg" width="420" alt="Codex GitDock">
+</h1>
 
-![Git](./plugins/git-dock/ui/mark.svg)
+<p align="center"><strong>Review diffs, split commits by line, and preview pushes in the Codex side panel.</strong></p>
 
-# Codex GitDock
+<p align="center">
+  <img src="https://img.shields.io/badge/Node.js-20%2B-328353?style=flat-square" alt="Node.js 20+">
+  <img src="https://img.shields.io/badge/Git-2.37%2B-526480?style=flat-square" alt="Git 2.37+">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-366bdd?style=flat-square" alt="MIT License"></a>
+</p>
 
-![Windows, macOS, Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-366bdd?style=flat-square) ![Node.js 20+](https://img.shields.io/badge/Node.js-20%2B-328353?style=flat-square) ![Git 2.37+](https://img.shields.io/badge/Git-2.37%2B-e44c30?style=flat-square) [![MIT License](https://img.shields.io/badge/License-MIT-366bdd?style=flat-square)](./LICENSE)
+<p align="center">
+  <a href="#install-the-plugin">Install the plugin</a> ·
+  <a href="#update-the-plugin">Update the plugin</a> ·
+  <a href="#open-gitdock">Open GitDock</a> ·
+  <a href="#features">Features</a> ·
+  <a href="./docs/features.md">User guide</a> ·
+  <a href="./docs/features.md#troubleshooting">Troubleshooting</a>
+</p>
 
-Review diffs, split commits by line, and preview pushes in the Codex side panel.
+<p align="center"><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a></p>
 
-[Install the plugin](#install-the-plugin) · [Update the plugin](#update-the-plugin) · [Open GitDock](#open-gitdock) · [Features](#features) · [User guide](./docs/features.md) · [Troubleshooting](./docs/features.md#troubleshooting)
-
-![GitDock demo](./screenshot/getstarted.gif)
+<p align="center">
+  <img src="./screenshot/getstarted.gif" width="100%" alt="GitDock demo">
+</p>
 
 ## Install the plugin
 
@@ -55,4 +68,9 @@ Codex GitDock is licensed under the [MIT License](./LICENSE).
 
 ---
 
-[Update or uninstall](./docs/features.md#update-or-uninstall) · [Safeguards](./docs/features.md#safeguards) · [Development](./docs/features.md#development) · [Branch and release policy](./CONTRIBUTING.md)
+<p align="center">
+  <a href="./docs/features.md#update-or-uninstall">Update or uninstall</a> ·
+  <a href="./docs/features.md#safeguards">Safeguards</a> ·
+  <a href="./docs/features.md#development">Development</a> ·
+  <a href="./CONTRIBUTING.md">Branch and release policy</a>
+</p>

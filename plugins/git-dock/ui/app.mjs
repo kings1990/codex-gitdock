@@ -726,7 +726,8 @@ async function perform(op, data, status, promptPush = false) {
     revision: next?.revision ?? revision, oid: data.oid ?? source.head,
     status: /rejected|non-fast-forward|fetch first|刷新/i.test(failure?.message) ? 'rejected' : 'failed'
   })
-  if (promptPush && success && !result.warning) workbench.rememberPush(source, op === 'update'
+  const pushRequested = promptPush && success && !result.warning
+  if (pushRequested) workbench.rememberPush(source, op === 'update'
     ? { status: 'pending', remote: source.remote, target: source.target } : { status: 'pending' })
   if (success) {
     retries.get(key)?.delete(op)
@@ -762,16 +763,20 @@ async function perform(op, data, status, promptPush = false) {
     else if (!active || loading) notify('本地变更可能被覆盖，请确认后再继续。', true, prefix)
     return
   }
-  const confirm = success && !result.warning && promptPush && followUp && next.branch === source.branch && !$('push').disabled
+  const canOpenPush = success && !result.warning && followUp && next.branch === source.branch && !$('push').disabled
   const error = op === 'saveFile' && failure?.message === '仓库或文件已变化，请刷新后重新确认。'
     ? '仓库或文件已变化，未覆盖磁盘文件。请复制需要的修改，再退出编辑并重新打开。' : failure?.message
   const recover = (failure?.expired || refreshError?.expired) && canReconnect()
   const messages = [result?.notice, result?.paths, failure?.expired && recover ? '操作未重试，请核对仓库状态。' : error,
     recover ? null : refreshError?.message]
-  if (promptPush && success && !result.warning && !confirm) messages.push('请在原仓库点击「推送」继续。')
+  if (pushRequested && !canOpenPush) messages.push('请在原仓库点击「推送」继续。')
   notify(messages, !!result?.warning || !!failure || !!refreshError, prefix)
   if (recover) return refresh({ renew: true })
-  if (confirm) workbench.resumePush()
+  if (canOpenPush) {
+    const merge = op === 'merge' || (op === 'continueOperation' && source.operation === 'MERGE_HEAD')
+    if (pushRequested) workbench.resumePush()
+    else if (merge && next.head !== source.head && next.pushAhead > 0) workbench.pushDialog()
+  }
   if (op === 'restore' && success && followUp) tab('work')
 }
 
