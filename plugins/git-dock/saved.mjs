@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { checkSystemPaths, selection } from './changes.mjs'
+import { check, fileInput, pathspec, stale } from './git-utils.mjs'
 
 const diffOptions = ['--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--no-relative',
   '--binary', '--full-index', '--src-prefix=a/', '--dst-prefix=b/']
@@ -163,18 +164,18 @@ async function checkRoundTrip(repo, files) {
   }
 }
 
-async function makePatch(repo, s, files, base = s.head) {
+async function makePatch(repo, s, files, indexFile) {
   await checkRoundTrip(repo, files)
   const tracked = files.filter(f => f.status !== '??').map(f => f.path)
   const chunks = []
   let size = 0
   async function append(args, allow = []) {
-    const chunk = await repo.git(['diff', ...diffOptions, ...args], { binary: true, allow })
+    const chunk = await repo.git(['diff', ...diffOptions, ...args], { binary: true, allow, indexFile })
     size += chunk.length
-    if (size > limit) throw new Error('搁置补丁超过 32 MiB，请分批处理')
+    if (size > limit) throw new Error('补丁超过 32 MiB，请分批处理')
     chunks.push(chunk)
   }
-  if (tracked.length) await append([base, '--', ...tracked])
+  if (tracked.length) await append([...(indexFile ? [] : [s.head]), '--', ...tracked])
   for (const file of files) {
     if (file.status !== '??') continue
     if (file.path === '-') throw new Error('不支持搁置名为 - 的未跟踪文件')
@@ -189,30 +190,35 @@ async function makePatch(repo, s, files, base = s.head) {
   return patch
 }
 
+async function discard(repo, s, files, patch) {
+  const latest = await repo.state({ includeRecent: false })
+  check(!latest.blocked && latest.revision === s.revision, stale)
+  selection(latest, files)
+  if (patch) await repo.git([...apply, '--reverse'], { input: patch })
+  const index = files.filter(staged)
+  if (index.length) await repo.git(['restore', '--staged', '--source=' + s.head, ...pathspec], { input: fileInput(index) })
+}
+
 export async function rollbackPart(repo, s, file, content, mode) {
   const dir = await mkdtemp(join(repo.dir, 'git-dock-part-'))
   const indexFile = join(dir, 'index')
   try {
-    // The shelf must contain only the removed lines, based on the resulting file.
+    // Diff against the kept lines without touching the real index.
     const oid = (await repo.git(['hash-object', '-w', '--stdin'], { input: content })).trim()
-    await repo.git(['read-tree', s.head], { indexFile })
     await repo.git(['update-index', '-z', '--index-info'], { indexFile, input: mode + ' ' + oid + '\t' + file.path + '\0' })
-    const tree = (await repo.git(['write-tree'], { indexFile })).trim()
-    await shelve(repo, s, [file], '回滚备份 · 1 个文件', 'rollback', tree, oid)
-    return { notice: '已回滚，备份保存在「搁置」' }
+    const patch = await makePatch(repo, s, [file], indexFile)
+    await discard(repo, s, [file], patch)
+    return { notice: '已回滚所选行' }
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
 }
 
-async function shelve(repo, s, files, name, autoTitle, base, partial) {
-  const patch = await makePatch(repo, s, files, base)
+async function shelve(repo, s, files, name) {
+  const patch = await makePatch(repo, s, files)
   const dir = await shelfDirectory(repo, true)
-  const header = { name, partial, branch: s.branch || s.head.slice(0, 8), date: new Date().toISOString() }
-  if (autoTitle) {
-    header.autoTitle = autoTitle
-    header.count = files.length
-  }
+  const header = { name: name || '未命名搁置', branch: s.branch || s.head.slice(0, 8), date: new Date().toISOString() }
+  if (!name) header.autoTitle = 'shelf'
   const buffer = Buffer.concat([Buffer.from(JSON.stringify(header) + '\n'), patch])
   const id = checksum(buffer)
   const tmp = join(dir, id + '.partial')
@@ -230,12 +236,7 @@ async function shelve(repo, s, files, name, autoTitle, base, partial) {
   // Never remove working changes before the on-disk backup passes verification.
   await shelfPatch(repo, id)
   try {
-    const latest = await repo.state()
-    if (s.revision !== latest.revision) throw new Error('仓库已变化，请刷新')
-    selection(latest, files)
-    await repo.git([...apply, '--reverse'], { input: patch })
-    const index = files.filter(staged)
-    if (index.length) await repo.git(['restore', '--staged', '--source=' + s.head, '--', ...index.map(f => f.path)])
+    await discard(repo, s, files, patch)
   } catch (err) {
     throw new Error('已保留搁置副本，请核对工作区和暂存区。' + err.message)
   }
@@ -266,12 +267,18 @@ export async function park(repo, s, op, data) {
   }
   if (!s.head) throw new Error('请先完成首次提交')
   if (files.some(f => f.status === '.A')) throw new Error('请先处理意向添加文件')
-  if (op === 'rollback' && files.some(f => f.status === '??')) throw new Error('不回滚未跟踪文件，请改用搁置')
-  const rollback = op === 'rollback'
-  const name = rollback ? '' : title(data.message, '')
-  await shelve(repo, s, files, rollback ? '回滚备份 · ' + files.length + ' 个文件' : name || '未命名搁置',
-    rollback ? 'rollback' : name ? undefined : 'shelf')
-  return { notice: rollback ? '已回滚，备份保存在「搁置」' : '已搁置 ' + files.length + ' 个文件' }
+  if (op === 'rollback') {
+    check(data.confirmed === true, '请确认回滚所选变更')
+    check(!files.some(f => f.status === '??'), '不回滚未跟踪文件，请改用搁置')
+    // Only remove a rename destination when both sides were selected.
+    await repo.markRenames(files)
+    const tracked = files.filter(f => f.status !== 'A.' || f.renamedFrom)
+    const patch = tracked.length ? await makePatch(repo, s, tracked) : null
+    await discard(repo, s, files, patch)
+    return { notice: '已回滚所选变更' }
+  }
+  await shelve(repo, s, files, title(data.message, ''))
+  return { notice: '已搁置 ' + files.length + ' 个文件' }
 }
 
 export async function restore(repo, s, { kind, id }, expectedFiles) {

@@ -25,11 +25,9 @@
 </p>
 
 <p align="center">
-  <video src="./screenshot/getstarted_zh.mp4" controls muted playsinline preload="metadata" width="100%"></video>
-</p>
-
-<p align="center">
-  <a href="https://raw.githubusercontent.com/kings1990/codex-gitdock/main/screenshot/getstarted_zh.mp4"><strong>▶ 观看 GitDock 入门演示</strong></a>（28 秒，无声）
+  <a href="./screenshot/getstarted_zh.mp4">
+    <img src="./screenshot/getstarted_zh.gif" width="100%" alt="GitDock 操作演示">
+  </a>
 </p>
 
 ## 安装插件
@@ -66,7 +64,7 @@ npx github:kings1990/codex-gitdock
 - **[审阅变更](./docs/features.zh-CN.md#审阅变更)**：切换统一或并排视图，在文件差异中搜索，或跳到下一个变更块。
 - **[拆分提交](./docs/features.zh-CN.md#提交)**：勾选整个文件，或按块、按行暂存，其他改动保留在工作区。
 - **[查看历史](./docs/features.zh-CN.md#分支与历史)**：浏览提交图，追溯文件改名前的历史，比较分支差异。
-- **[预览推送](./docs/features.zh-CN.md#预览推送)**：推送前核对远端地址、目标分支、待推送的提交和累计差异。
+- **[预览推送](./docs/features.zh-CN.md#预览推送)**：推送前核对远端名称、目标分支、待推送的提交和累计差异。
 - **[后台操作](./docs/features.zh-CN.md#后台任务)**：Git 操作在后台执行时，仍可查看差异、编辑提交草稿或操作其他独立仓库。
 
 ## 许可证

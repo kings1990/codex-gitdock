@@ -1,4 +1,4 @@
-import { el, icon, button, toolButton, setTip, installTips, createMenu, empty, displayPath, fileCaption, fileGroups, createReviewTree, fileIcon, fileBadge, parsePatch, codeView, bindChangeChecks, createDiffSearch, layout, graphSvg } from './view.mjs'
+import { el, icon, button, toolButton, setTip, installTips, createMenu, empty, displayPath, absolutePath, fileCaption, fileGroups, bindListKeys, createReviewTree, fileIcon, fileBadge, parsePatch, codeView, bindChangeChecks, createDiffSearch, layout, graphSvg } from './view.mjs'
 import { t, time, localMessage, initLanguage } from './i18n.mjs'
 import { connect } from './bridge.mjs'
 import { createUpdates } from './updates.mjs'
@@ -6,10 +6,11 @@ import { createOrganizer } from './organizer.mjs'
 import { renderRefTree, createBranchMenu, checkoutTarget } from './branches.mjs'
 import { createTools } from './tools.mjs'
 import { bindEditLines, createFileEditor } from './editor.mjs'
-import { createActivity, installSplitters, preference, windowRows } from './extras.mjs'
+import { createActivity, installSplitters, windowRows } from './extras.mjs'
+import { installPreferences, preference } from './preferences.mjs'
 
 const $ = id => document.getElementById(id)
-let startChoices, startError, notice
+let startChoices, startError, suspended, notice
 for (const i of document.querySelectorAll('[data-icon]')) i.replaceWith(icon(i.dataset.icon))
 
 let state, loading, mode = 'work', selected = new Map(), current = ''
@@ -21,9 +22,8 @@ let visibleCommits = new Set()
 const logAuthors = new Set()
 const narrow = window.matchMedia?.('(max-width: 599px)')
 const compactHistory = window.matchMedia?.('(max-width: 899px)')
-let wrap = preference('diff.wrap') === '1'
-let sync = preference('diff.sync') === '1'
-let split = false, toastTimer, showDetail = true, limit = 150, logRef = 'HEAD'
+let preferencesReady = false, wrap, sync, split, showDetail
+let toastTimer, limit = 150, logRef = 'HEAD'
 let commits = [], more = false, activeCommit, activeDetail, activePath
 let logSeq = 0, detailSeq = 0, logPath
 const fileMenu = createMenu($('fileMenu'))
@@ -36,7 +36,7 @@ const diffSeq = new Map()
 const tasks = new Map()
 const previews = new Set()
 const pendingConflicts = new Map()
-let elapsedTimer, editor
+let elapsedTimer, editor, amendment
 const pendingWrite = () => !!loading || tasks.has(state.repoId)
 const writeLocked = () => !!state.blocked || pendingWrite() || !!editor?.dirty
 const drafts = new Map()
@@ -95,21 +95,42 @@ $('retryLoad').onclick = () => {
   $('toast').hidden = true
   refresh()
 }
-$('copyError').onclick = async () => {
+
+async function writeClipboard(text) {
   try {
-    await navigator.clipboard.writeText($('toast').firstElementChild.textContent)
-    setTip($('copyError'), t('已复制'))
-  } catch {
+    if ((await request('copyText', { text })).copied) return true
+  } catch {}
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch { return false }
+}
+
+$('copyError').onclick = async () => {
+  const message = $('toast').firstElementChild
+  const text = message.textContent
+  const copied = await writeClipboard(text)
+  if ($('toast').hidden || message.textContent !== text) return
+  if (copied) setTip($('copyError'), t('已复制'))
+  else {
     const range = document.createRange()
-    range.selectNodeContents($('toast').firstElementChild)
+    range.selectNodeContents(message)
     window.getSelection()?.removeAllRanges()
     window.getSelection()?.addRange(range)
   }
 }
 
 async function copyText(text) {
-  try { await navigator.clipboard.writeText(text); notify('已复制') }
-  catch { notify('剪贴板不可用，请手动复制', true) }
+  if (await writeClipboard(text)) return notify('已复制')
+  notify('剪贴板不可用，请手动复制', true)
+  $('copyError').hidden = true
+  const field = el('textarea')
+  field.readOnly = true
+  field.value = text
+  field.setAttribute('aria-label', t('剪贴板不可用，请手动复制'))
+  $('toast').firstElementChild.append(field)
+  field.focus()
+  field.select()
 }
 
 function copy(title, text) {
@@ -126,6 +147,102 @@ function showComposer(open) {
   $('toggleComposer').setAttribute('aria-expanded', String(open))
 }
 
+function leaveAmend() {
+  if (!amendment) return
+  $('message').value = amendment.draft
+  $('amendQuick').checked = false
+  $('amendInfo').querySelector('details').open = false
+  $('amendFiles').replaceChildren()
+  amendment = null
+}
+
+async function startAmend() {
+  if (writeLocked() || !state.head || !state.branch) return
+  if (mode !== 'work') tab('work')
+  showComposer(true)
+  if (amendment) return $('message').focus()
+  const current = { head: state.head, draft: $('message').value }
+  amendment = current
+  $('amendQuick').checked = true
+  $('message').value = ''
+  controls()
+  try {
+    const detail = await api('detail', { hash: current.head })
+    if (amendment !== current) return
+    current.detail = detail
+    showAmendFiles()
+    const retry = failedReview('amend')
+    $('message').value = retry?.head === current.head ? retry.message : detail.message
+    if (document.activeElement === $('amendQuick')) $('message').focus()
+  } catch (err) {
+    if (amendment !== current) return
+    leaveAmend()
+    notify(err.message, true)
+  }
+  controls()
+}
+
+function showAmendFiles() {
+  if ($('amendInfo').querySelector('details').open && amendment?.detail && !$('amendFiles').firstChild) {
+    $('amendFiles').append(workbench.originalFiles(amendment.head, amendment.detail))
+  }
+}
+$('amendInfo').querySelector('details').ontoggle = showAmendFiles
+
+let generation
+
+const sameSelection = files => files.length === selected.size && files.every(f => selected.get(f.path) === f)
+
+function generationControls(locked, hidden) {
+  if (generation && (amendment || state.blocked || generation.revision !== state.revision || !sameSelection(generation.files))) {
+    generation = null
+  }
+  const pending = !!generation && !generation.message
+  const generate = $('generateMessage')
+  generate.disabled = locked || pending || !!amendment || !selected.size
+  generate.setAttribute('aria-busy', String(pending))
+  $('generationStatus').textContent = pending ? t('生成中…') : ''
+  const scope = amendment ? t('仅支持生成新提交的说明') : !selected.size ? t('请先勾选文件') :
+    t('发送勾选的 {0} 个文件的路径和差异给 Codex', selected.size) + (hidden ? ' · ' + t('包含筛选隐藏的 {0} 个文件', hidden) : '')
+  setTip(generate, pending ? t('正在用 Codex 生成提交信息…') : t('用 Codex 生成提交信息') + ' · ' + scope)
+  $('messageSuggestion').hidden = !generation?.message
+  $('applySuggestion').disabled = locked
+}
+
+function applySuggestion() {
+  $('message').value = generation.message
+  generation = null
+  $('message').oninput()
+}
+
+$('applySuggestion').onclick = () => {
+  applySuggestion()
+  $('message').focus()
+}
+$('dismissSuggestion').onclick = () => {
+  generation = null
+  controls()
+}
+$('generateMessage').onclick = async () => {
+  if ($('generateMessage').disabled) return
+  const task = { files: [...selected.values()], revision: state.revision }
+  generation = task
+  controls()
+  try {
+    const result = await api('generateCommitMessage', { ...task, confirmed: true, locale: document.documentElement.lang })
+    if (generation !== task) return
+    task.message = result.message
+    if (!$('message').value && !task.edited && !writeLocked()) applySuggestion()
+    else $('suggestedMessage').textContent = task.message
+  } catch (err) {
+    if (generation !== task) return
+    generation = null
+    notify(err.message, true)
+  } finally {
+    controls()
+  }
+}
+
 function controls() {
   if (!state) return
   const locked = writeLocked()
@@ -133,16 +250,29 @@ function controls() {
   const canSync = !locked && state.remotes.length && state.branch
   $('branch').disabled = $('activity').disabled = $('trees').disabled = false
   $('amendQuick').disabled = locked || !state.head || !state.branch
-  $('recentMessages').disabled = !state.head
+  const amending = !!amendment
+  const loadingMessage = amending && !amendment.detail
+  $('message').readOnly = loadingMessage
+  $('recentMessages').disabled = !state.head || loadingMessage
+  $('amendInfo').hidden = !amending
+  if (amending) {
+    const summary = $('amendInfo').querySelector('summary')
+    summary.textContent = loadingMessage ? t('正在加载…') :
+      t('将改写 {0} · 原提交含 {1} 个文件', amendment.head.slice(0, 9), amendment.detail.files.length)
+    $('amendScope').textContent = selected.size ? t('仅补入勾选的改动。已共享的提交请使用 Revert。') : t('未勾选文件，仅修改提交信息。')
+  }
+  $('toggleComposer').querySelector('strong').textContent = amending ? 'Amend' : t('提交')
+  $('commit').querySelector('.caption').textContent = amending ? t('确认修订') : t('提交')
+  $('both').querySelector('.caption').textContent = amending ? t('修订并推送') : t('提交并推送')
   updatePicked()
   $('fetch').disabled = locked || !state.remotes.length
   $('update').disabled = !canSync || !state.remote || !state.upstream
   $('push').disabled = !canSync || !state.head
   $('newBranch').disabled = locked || !state.head
   $('newList').disabled = locked
-  $('commitOptions').disabled = locked || !state.head || !state.branch
-  $('commitIndex').disabled = locked || !fileCounts.staged
+  $('commitIndex').disabled = locked || amending || !fileCounts.staged
   const hidden = hiddenCount()
+  generationControls(locked, hidden)
   const visible = selected.size - hidden
   const parts = [...selected.values()].filter(f => f.partial)
   const visibleParts = parts.some(f => matchesFilter(f.path))
@@ -157,21 +287,24 @@ function controls() {
   const hasSelection = selected.size > 0
   const hasMessage = !!$('message').value.trim()
   if (hasSelection !== hadSelection) {
-    showComposer(hasSelection || (hasMessage && document.activeElement === $('message')))
+    showComposer(amending || hasSelection || (hasMessage && document.activeElement === $('message')))
     hadSelection = hasSelection
   }
-  $('draft').hidden = !hasMessage
-  $('commit').disabled = locked || !hasSelection || !hasMessage
+  $('draft').hidden = !hasMessage || amending
+  const reason = editor?.dirty ? t('请先保存或放弃代码修改。') : locked ? t('当前仓库暂不可写') :
+    loadingMessage ? t('正在加载…') : !amending && !hasSelection ? t('请先勾选文件') :
+    !hasMessage ? t('请填写提交信息') : $('message').value.length > $('message').maxLength ? t('提交信息不能超过 10,000 个字符。') : ''
+  $('commit').disabled = !!reason
   $('both').disabled = $('commit').disabled || !canSync
-  const reason = editor?.dirty ? t('请先保存或放弃代码修改。') : locked ? t('当前仓库暂不可写') : !hasSelection ? t('请先勾选文件') : !hasMessage ? t('请填写提交信息') : ''
   const shortcut = navigator.platform.includes('Mac') ? '⌘ Enter' : 'Ctrl Enter'
-  setTip($('commit'), t('提交勾选的文件') + ' · ' + shortcut + (reason ? ' · ' + reason : ''))
+  setTip($('commit'), (amending ? t('确认修订') : t('提交勾选的文件')) + ' · ' + shortcut + (reason ? ' · ' + reason : ''))
   const syncReason = !state.remotes.length ? t('未配置远端') : !state.branch ? t('分离的 HEAD') : ''
   for (const id of ['fetch', 'update', 'push', 'both']) {
     const node = $(id)
     const why = (id === 'both' && reason) || (locked && t('当前仓库暂不可写')) || syncReason ||
       (id === 'update' && t('未跟踪远端分支')) || t('请先完成首次提交')
-    setTip(node, t(node.dataset.hint) + (node.disabled ? ' · ' + why : ''))
+    const tip = amending && id === 'both' ? t('修订并推送') : t(node.dataset.hint)
+    if (id !== 'push' || node.disabled) setTip(node, tip + (node.disabled ? ' · ' + why : ''))
   }
   const { eligible, mixed, readOnly } = fileCounts
   const counts = [t('已选 {0} / {1}', selected.size, eligible)]
@@ -224,18 +357,20 @@ function renderState(previous, savedLayer) {
     return option
   }))
   picker.value = String(s.repoId)
-  $('location').textContent = (s.linked ? 'Worktree · ' : '') + s.root
-  $('location').title = s.root + ' · ' + t('使用同一目录的会话共享文件、暂存区与分支')
   $('project').title = s.root
   $('branch').querySelector('span').textContent = s.branch || 'HEAD ' + s.head.slice(0, 7)
   setTip($('branch'), t('分支与标签') + ' · ' + (s.branch || t('分离的 HEAD')))
-  $('tracking').textContent = s.upstream || (s.remotes.length ? t('未跟踪远端分支') : t('本地仓库'))
   $('sync').textContent = !s.upstream ? '' : s.gone ? t('上游缺失') : s.ahead === null ? t('未知') : '↑ ' + s.ahead + '   ↓ ' + s.behind
   $('sync').title = t('本地领先 / 落后上游 · 以最近一次抓取为准')
   $('branchSync').textContent = $('sync').textContent
   $('branchSync').title = $('sync').title
   readIgnored()
   renderChanges(previous, savedLayer)
+  const total = workFiles.length
+  $('total').textContent = total
+  $('total').hidden = $('workDot').hidden = !total
+  const workTab = $('workTab')
+  setTip(workTab, total ? t('提交') + ' · ' + t('{0} 个文件有未提交的变更', total) : t(workTab.dataset.hint))
   if (mode === 'log') renderRefs()
 }
 
@@ -249,13 +384,12 @@ function renderChanges(previous, savedLayer) {
   workFiles = state.files.filter(f => !f.system || f.status !== '??')
   const file = workFiles.find(f => f.path === current && matchesFilter(f.path)) || workFiles.find(f => matchesFilter(f.path))
   current = file?.path || ''
-  $('total').textContent = workFiles.length
   const eligible = workFiles.filter(f => !f.reason).length
   const mixed = workFiles.filter(f => f.mixed && !f.system).length
   const readOnly = workFiles.length - eligible - mixed
   const staged = workbench.stagedFiles().length
   fileCounts = { eligible, mixed, readOnly, staged }
-  $('stagedCount').hidden = !staged
+  $('commitIndex').hidden = !staged
   $('stagedCount').textContent = staged || ''
   setTip($('commitIndex'), t('提交暂存版本') + ' · ' + t('{0} 个文件', staged))
   updateTaskControls()
@@ -274,22 +408,11 @@ function renderChanges(previous, savedLayer) {
 }
 
 function saveDraft(s, value) {
-  if (preference('keep.' + s.root)) preference('draft.' + draftKey(s), value)
+  preference('draft', value, s)
 }
 
 function readDraft(s) {
-  $('keepDraft').checked = !!preference('keep.' + s.root)
-  return $('keepDraft').checked && preference('draft.' + draftKey(s)) || ''
-}
-
-$('keepDraft').onchange = () => {
-  const enabled = $('keepDraft').checked
-  preference('keep.' + state.root, enabled ? '1' : '')
-  preference('draft.' + draftKey(state), enabled ? $('message').value : '')
-  if (enabled && !preference('keep.' + state.root)) {
-    $('keepDraft').checked = false
-    notify('宿主不允许保存草稿，草稿仅在当前面板有效。', true)
-  }
+  return preference('draft', undefined, s) || ''
 }
 
 function restoreWorkspace(next) {
@@ -299,7 +422,6 @@ function restoreWorkspace(next) {
   visibleCommits.clear()
   $('log').classList.remove('detail-only')
   for (const viewer of document.querySelectorAll('.viewer.maximized')) viewer.classList.remove('maximized')
-  $('quick').checked = false
   window.clearTimeout(searchTimer)
   $('timeline').onscroll = null
   $('timeline').resizeObserver?.disconnect()
@@ -307,10 +429,8 @@ function restoreWorkspace(next) {
     message: $('message').value, revision: state.revision, current,
     selection: new Map(selected)
   })
-  $('showIgnored').checked = false
   const draft = drafts.get(draftKey(next))
-  const persisted = readDraft(next)
-  $('message').value = draft?.message ?? persisted
+  $('message').value = draft?.message ?? readDraft(next)
   current = draft?.current ?? ''
   selected = new Map()
   if (draft?.revision === next.revision) {
@@ -324,7 +444,6 @@ function restoreWorkspace(next) {
   logSeq++
   detailSeq++
   diffSeq.clear()
-  normalFolds.clear()
   filterFolds.clear()
   logExpanded.clear()
   activeCommit = activeDetail = null
@@ -335,20 +454,39 @@ function restoreWorkspace(next) {
   commits = []
   more = false
   $('inspect').hidden = true
-  setHistoryPreview(false)
+  restoreHistoryPreview()
   for (const id of ['filter', 'findRef', 'findCommit', 'period', 'author']) $(id).value = ''
   for (const id of ['timeline', 'meta', 'historyFiles', 'historyDiff']) $(id).replaceChildren()
   $('tree').scrollTop = $('refs').scrollTop = 0
 }
 
-function showStart(choices = []) {
+function showStart(choices = [], disconnected = false) {
+  if (state) {
+    tab('work', false)
+    diffSeq.clear()
+    ignoredSeq++
+    if ($('dialog').open) $('dialog').close()
+    leaveAmend()
+    suspended = state
+    generation = null
+    state = null
+    $('trees').disabled = $('activity').disabled = true
+    $('sync').textContent = ''
+    $('warning').hidden = $('toast').hidden = true
+  }
   startChoices = choices
+  $('reconnect').hidden = !disconnected
   document.querySelector('header').hidden = $('work').hidden = true
   $('start').hidden = false
-  $('startTitle').textContent = choices.length ? t('选择仓库') : t('未连接到 Git 仓库')
-  $('startHint').textContent = choices.length
-    ? t('Codex 没有指定当前仓库。请核对路径，选择要在此标签页中打开的仓库。')
-    : t('请进入本地 Git 项目会话，再从右上角的侧面板打开 GitDock。')
+  if (disconnected) {
+    $('startTitle').textContent = t('面板连接已断开')
+    $('startHint').textContent = t('请重新连接。如果仍然失败，请在当前对话中重新打开 GitDock。')
+  } else {
+    $('startTitle').textContent = choices.length ? t('选择仓库') : t('未连接到 Git 仓库')
+    $('startHint').textContent = choices.length
+      ? t('Codex 没有指定当前仓库。请核对路径，选择要在此标签页中打开的仓库。')
+      : t('请进入本地 Git 项目会话，再从右上角的侧面板打开 GitDock。')
+  }
   $('choices').replaceChildren(...choices.map(({ id, name, root }) => {
     const item = button(t('打开 {0}', root), 'folder', () => refresh({ choice: id }))
     const label = el('span', 'grow')
@@ -362,13 +500,18 @@ function showStart(choices = []) {
 
 function applyState(next, task) {
   const previous = state
+  if (!state) {
+    state = suspended
+    suspended = null
+    $('start').hidden = $('reconnect').hidden = true
+    $('choices').replaceChildren()
+    document.querySelector('header').hidden = $('work').hidden = false
+  }
+  if (amendment && (next.blocked || next.head !== amendment.head || draftKey(state) !== draftKey(next))) leaveAmend()
   const same = state && (task?.moveDraft || draftKey(state) === draftKey(next))
   if (!state) {
     $('message').value = readDraft(next)
     if ($('message').value) showComposer(true)
-    $('start').hidden = true
-    $('choices').replaceChildren()
-    document.querySelector('header').hidden = $('work').hidden = false
   } else if (!same) {
     restoreWorkspace(next)
   } else if (!task && state.head !== next.head) {
@@ -382,6 +525,10 @@ function applyState(next, task) {
     selected = new Map(keep.map(f => [f.path, selected.get(f.path)]))
   }
   if ($('dialog').classList.contains('floating') && $('dialog').open && !same) $('dialog').close()
+  if (state?.root !== next.root) {
+    normalFolds.clear()
+    for (const id of preference('folds', undefined, next) || []) normalFolds.add(id)
+  }
   state = next
   if (!['HEAD', '--all'].includes(logRef) && !state.refs.some(r => r.ref === logRef)) logRef = 'HEAD'
   renderState(same ? previous : null, task?.savedLayer)
@@ -389,20 +536,28 @@ function applyState(next, task) {
     if (previous?.root === next.root) refreshBranchPicker()
     else $('dialog').close()
   }
+  if (!previous) {
+    const last = preference('tab')
+    if (last && last !== mode) return tab(last, false)
+  }
   if (mode === 'log') loadLog(!!same)
   if (mode === 'shelf' || mode === 'stash') organizer.showSaved(mode, !!same)
 }
 
-async function refresh({ repoId = state?.repoId ?? 0, choice, treeId } = {}) {
-  if (editor) return leaveEditor(() => refresh({ repoId, choice, treeId }))
-  if (loading && (!state || repoId === loading.repoId)) return
-  const status = !state ? (choice === undefined ? '正在读取工作区…' : '正在打开仓库…')
+function canReconnect() {
+  return !editor && !loading && !tasks.size && !previews.size && !$('dialog').open
+}
+
+async function refresh({ repoId = state?.repoId ?? 0, choice, treeId, renew = false } = {}) {
+  if (editor) return leaveEditor(() => refresh({ repoId, choice, treeId, renew }))
+  if (loading && (loading.renew || !state || repoId === loading.repoId)) return
+  const status = renew ? '正在重新连接…' : !state ? (choice === undefined ? '正在读取工作区…' : '正在打开仓库…')
     : repoId === state.repoId ? '正在刷新…' : '正在切换仓库…'
-  const load = { repoId, status }
+  const load = { repoId, status, renew }
   loading = load
   closeMenus()
   document.body.classList.add('busy')
-  $('start').inert = true
+  $('start').inert = $('reconnect').disabled = true
   $('startError').hidden = $('retry').hidden = true
   if (state) updateTaskControls()
   else $('status').textContent = t(status)
@@ -410,7 +565,8 @@ async function refresh({ repoId = state?.repoId ?? 0, choice, treeId } = {}) {
   // Returning during a write must not expose its temporary index as a new draft.
   let next = tasks.get(repoId)?.source, failure
   try {
-    if (treeId) {
+    if (renew) next = await reconnect(state?.root ?? suspended?.root)
+    else if (treeId) {
       next = await request('openWorktree', { repoId, treeId })
       if (tasks.has(next.repoId)) next = tasks.get(next.repoId).source
     }
@@ -419,13 +575,21 @@ async function refresh({ repoId = state?.repoId ?? 0, choice, treeId } = {}) {
   if (loading !== load) return
   loading = null
   document.body.classList.remove('busy')
-  $('start').inert = false
+  $('start').inert = $('reconnect').disabled = false
+  if (failure?.expired && !renew && canReconnect()) return refresh({ renew: true })
+  const disconnected = failure && (renew || failure.disconnected)
+  $('pluginUpdates').disabled = !!disconnected
+  if (!disconnected && !translateUpdates) {
+    translateUpdates = createUpdates(request, () => !!(loading || tasks.size || previews.size || editor?.dirty || state?.blocked), notify)
+  }
   if (failure) {
+    if (disconnected) showStart([], true)
     if (!state) {
       if ($('start').hidden) showStart()
       startError = failure.message
       $('startError').textContent = localMessage(startError)
-      $('startError').hidden = $('retry').hidden = false
+      $('startError').hidden = false
+      $('retry').hidden = !!disconnected
     } else {
       updateTaskControls()
       notify(failure.message, true)
@@ -434,6 +598,8 @@ async function refresh({ repoId = state?.repoId ?? 0, choice, treeId } = {}) {
     if (!tasks.size && !previews.size) $('status').textContent = t('刷新失败')
     return
   }
+  if (renew) pendingConflicts.clear()
+  if (!preferencesReady) restoreViewPreferences(next.preferences)
   if (next.choices) return showStart(next.choices)
   applyState(next)
 }
@@ -480,8 +646,8 @@ function finishDraft(task, next, rename) {
   if (renamed || detachedCommit) {
     task.moveDraft = true
     const to = draftKey(next)
-    preference('draft.' + from, '')
-    saveDraft(next, active ? $('message').value : draft?.message || '')
+    saveDraft(source, '')
+    saveDraft(next, active ? amendment?.draft ?? $('message').value : draft?.message || '')
     drafts.delete(from)
     drafts.delete(to)
     if (draft) drafts.set(to, draft)
@@ -502,6 +668,7 @@ function finishDraft(task, next, rename) {
 }
 
 function prepareCommit(task, op, data) {
+  if (op === 'amend') leaveAmend()
   const retry = failedReview(op)
   const main = $('message').value
   task.edited = op === 'amend' || (retry && retry.main !== main && main !== data.message)
@@ -520,7 +687,10 @@ async function perform(op, data, status, promptPush = false) {
   const { repoId, revision } = source
   const task = { source, start: Date.now(), status }
   if ($('dialog').open && $('dialog').classList.contains('floating')) $('dialog').close()
-  if (op === 'push') task.destination = data.remote + '/' + (data.target || source.target)
+  if (op === 'push') {
+    task.destination = data.remote + '/' + (data.target || source.target)
+    workbench.rememberPush(source, { status: 'pushing', destination: task.destination })
+  }
   if (['commit', 'commitIndex', 'commitLines', 'amend'].includes(op)) prepareCommit(task, op, data)
   tasks.set(repoId, task)
   pendingConflicts.delete(repoId)
@@ -534,7 +704,7 @@ async function perform(op, data, status, promptPush = false) {
   task.status = '正在刷新…'
   renderStatus()
   try {
-    if (op !== 'saveFile' || result) next = await request('state', { repoId })
+    if (!failure?.expired && (op !== 'saveFile' || result)) next = await request('state', { repoId })
   } catch (err) { refreshError = err }
   tasks.delete(repoId)
 
@@ -551,10 +721,13 @@ async function perform(op, data, status, promptPush = false) {
     if (!picked.size) pickAnchor = null
     syncCommitSelection()
   }
-  if (op === 'push') workbench.rememberPush(source, success ? null : {
-    remote: data.remote, target: data.target, ref: data.ref, rejected: /rejected|non-fast-forward|fetch first|刷新/i.test(failure?.message)
+  if (op === 'push') workbench.rememberPush(source, success ? { status: 'success', destination: task.destination } : {
+    remote: data.remote, target: data.target, ref: data.ref, error: failure?.message,
+    revision: next?.revision ?? revision, oid: data.oid ?? source.head,
+    status: /rejected|non-fast-forward|fetch first|刷新/i.test(failure?.message) ? 'rejected' : 'failed'
   })
-  if (task.files && promptPush && success && !result.warning) workbench.rememberPush(source, {})
+  if (promptPush && success && !result.warning) workbench.rememberPush(source, op === 'update'
+    ? { status: 'pending', remote: source.remote, target: source.target } : { status: 'pending' })
   if (success) {
     retries.get(key)?.delete(op)
     if (!retries.get(key)?.size) retries.delete(key)
@@ -592,10 +765,13 @@ async function perform(op, data, status, promptPush = false) {
   const confirm = success && !result.warning && promptPush && followUp && next.branch === source.branch && !$('push').disabled
   const error = op === 'saveFile' && failure?.message === '仓库或文件已变化，请刷新后重新确认。'
     ? '仓库或文件已变化，未覆盖磁盘文件。请复制需要的修改，再退出编辑并重新打开。' : failure?.message
-  const messages = [result?.notice, result?.paths, error, refreshError?.message]
+  const recover = (failure?.expired || refreshError?.expired) && canReconnect()
+  const messages = [result?.notice, result?.paths, failure?.expired && recover ? '操作未重试，请核对仓库状态。' : error,
+    recover ? null : refreshError?.message]
   if (promptPush && success && !result.warning && !confirm) messages.push('请在原仓库点击「推送」继续。')
   notify(messages, !!result?.warning || !!failure || !!refreshError, prefix)
-  if (confirm) workbench.resumePush(true)
+  if (recover) return refresh({ renew: true })
+  if (confirm) workbench.resumePush()
   if (op === 'restore' && success && followUp) tab('work')
 }
 
@@ -622,12 +798,21 @@ async function readIgnored() {
   renderTree()
 }
 
+function saveFolds() {
+  if (folded === normalFolds && state) preference('folds', [...folded], state)
+}
+
+function setFolded(id, closed) {
+  if (folded.has(id) === closed) return
+  if (closed) folded.add(id)
+  else folded.delete(id)
+  saveFolds()
+}
+
 function ignoredGroup() {
   const box = el('details', 'group')
   box.open = !folded.has('ignored')
-  box.ontoggle = () => {
-    if (box.isConnected) box.open ? folded.delete('ignored') : folded.add('ignored')
-  }
+  box.dataset.foldId = 'ignored'
   const summary = el('summary')
   const paths = ignored?.paths?.filter(p => match(p, $('filter').value)) || []
   summary.append(icon('right'), t('已忽略文件'), el('small', '', paths.length + ' · ' + t('只读')))
@@ -656,6 +841,7 @@ function showFileMenu(event, node, file) {
   const writable = !writeLocked() && !file.reason
   const whole = writable && !files.some(f => f.partial)
   const canPark = whole && !!state.head
+  const { root } = state
   const paths = files.map(f => f.path)
   const heading = el('small', 'truncate', batch ? t('{0} 个文件', files.length) : displayPath(file.path))
   heading.title = paths.map(displayPath).join('\n')
@@ -676,12 +862,14 @@ function showFileMenu(event, node, file) {
   item('move', t('移动到变更列表') + '…', 'move', () => organizer.move(files))
   menu.append(el('hr'))
   item('history', t('查看 Git 历史'), 'history', () => selectLogRef('HEAD', true, file.path), true)
-  item('copy', t('复制路径'), 'copy', () => copyText(paths.join('\n')), true)
+  item('copy', t('复制路径'), 'copy', () => copyText(paths.map(path => absolutePath(root, path)).join('\n')), true)
   menu.append(el('hr'))
   const fresh = files.filter(f => f.status === '??' || f.status === '.A')
   const staged = files.filter(f => f.status.endsWith('.') || f.status === '.A')
   if (fresh.length) item('addToVcs', t('添加到版本控制'), 'plus', () => organizer.changeFiles('addToVcs', fresh, batch))
   if (staged.length) item('unstage', t('取消暂存'), 'undo', () => organizer.changeFiles('unstage', staged, batch))
+  const layer = !batch && workbench.stagingLayer(file, file.path === current ? $('diffLayer')?.value : undefined)
+  if (layer) item('lineTools', t('按块或按行暂存'), 'listPlus', () => workbench.lineTools(file, layer), !writeLocked())
   const remove = item('deleteFiles', t('删除…'), 'trash', () => organizer.changeFiles('deleteFiles', files, batch),
     whole && files.every(f => ['??', '.M', '.T'].includes(f.status)))
   remove.className = 'danger'
@@ -690,8 +878,6 @@ function showFileMenu(event, node, file) {
   item('newList', t('新建变更列表') + '…', 'listPlus', () => organizer.edit(), !writeLocked())
   item('shelve', t('搁置变更…'), 'shelve', () => organizer.park('shelve', files), canPark)
   item('stash', t('储藏变更…'), 'stash', () => organizer.park('stash', files), canPark)
-  menu.append(el('hr'))
-  item('refresh', t('刷新工作区'), 'refresh', () => $('refresh').click(), !$('refresh').disabled)
   fileMenu.open(node, event)
 }
 
@@ -740,17 +926,19 @@ function renderTree() {
     const row = el('div', 'file-row')
     if (virtual) row.style.setProperty('--depth', depth)
     row.classList.toggle('active', current === path)
-    const node = button(t('查看 {0}', path), null, () => {
+    const node = button(t('查看 {0}', path), null, () => open(narrow?.matches))
+    function open(full) {
       const viewer = $('workDiff')
-      if (current !== path || !viewer.querySelector('.diff-modes')) {
-        if (editor) return leaveEditor(() => node.click())
+      if (current !== path || !viewer.querySelector('.diff-header') || viewer.querySelector('.retry-diff')) {
+        if (editor) return leaveEditor(() => open(full))
         current = path
         container.querySelector('.active')?.classList.remove('active')
         row.classList.add('active')
         loadDiff(viewer, path)
       }
-      if (narrow?.matches) maximize(viewer, true)
-    })
+      if (full) maximize(viewer, true)
+    }
+    node.ondblclick = () => open(true)
     const label = file.renamedFrom ? file.renamedFrom + ' → ' + path : file.renamedTo ? path + ' → ' + file.renamedTo : ''
     node.title = (label || path) + (file.reason ? ' · ' + t(file.reason) : '')
     node.append(fileIcon(path), fileCaption(file, byDirectory, byModule, label))
@@ -764,7 +952,11 @@ function renderTree() {
     node.setAttribute('aria-haspopup', 'menu')
     row.oncontextmenu = event => showFileMenu(event, node, file)
     node.onkeydown = event => {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (event.isComposing) return
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        if (!event.repeat) open(true)
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
         moveWorkFile(event.key === 'ArrowDown' ? 1 : -1, path, true)
       } else if (event.key === ' ') {
@@ -845,15 +1037,10 @@ function renderTree() {
         summary.onclick = event => {
           if (event.defaultPrevented) return
           event.preventDefault()
-          if (open) folded.add(id)
-          else folded.delete(id)
+          setFolded(id, open)
           renderTree()
         }
-      } else {
-        box.ontoggle = () => {
-          if (box.isConnected) box.open ? folded.delete(id) : folded.add(id)
-        }
-      }
+      } else box.dataset.foldId = id
       target.append(box)
     }, top ? 30 : 28)
     if (virtual && !open) return
@@ -881,8 +1068,7 @@ function renderTree() {
       const paths = ignored?.paths?.filter(p => match(p, query)) || []
       append(container, parent => {
         const label = button(t('已忽略文件'), 'folder', () => {
-          if (folded.has('ignored')) folded.delete('ignored')
-          else folded.add('ignored')
+          setFolded('ignored', !folded.has('ignored'))
           renderTree()
         }, t('已忽略文件') + ' · ' + paths.length)
         parent.append(label)
@@ -971,6 +1157,14 @@ function hunkNav(content, hunks) {
   return nav
 }
 
+let pendingEdit
+document.addEventListener('click', event => {
+  if (!pendingEdit && !editor) return
+  if (event.target.closest?.('#workDiff :is(.code, .file-editor, button)')) return
+  pendingEdit = null
+  if (editor && !editor.dirty && !editor.saving) finishEdit()
+}, true)
+
 function finishEdit() {
   const active = editor
   editor = null
@@ -1006,7 +1200,7 @@ async function loadDiff(container, path, hash, previousPath, source) {
   label.ondblclick = () => toggle.click()
   const prevFile = toolButton(t('上一个文件'), 'left', () => changeFile(container, -1))
   const nextFile = toolButton(t('下一个文件'), 'right', () => changeFile(container, 1))
-  file.append(fileIcon(path), label, copy(t('复制路径'), path), toggle)
+  file.append(fileIcon(path), label, copy(t('复制路径'), absolutePath(state.root, path)), toggle)
   header.append(file, prevFile, nextFile)
   container.replaceChildren(header, el('div', 'empty', t('正在读取差异…')))
   maximize(container, container.classList.contains('maximized'))
@@ -1029,24 +1223,28 @@ async function loadDiff(container, path, hash, previousPath, source) {
     }
     const hunkAction = !hash && workbench.attachDiff(actions, target, layer,
       value => loadDiff(container, path, null, null, value))
-    let pane, edit, checks, opening = false
-    if (editable && target?.regular && !target.system && (!target.reason || target.mixed)) {
-      edit = toolButton(t('编辑工作区文件'), 'edit', () => openEditor(lines.find(l => l.type === 'add')?.right || lines.find(l => l.right)?.right || 1))
+    let pane, checks
+    const canEdit = editable && target?.regular && !target.system && (!target.reason || target.mixed)
+    const editLine = canEdit && (lines.find(l => l.type === 'add')?.right || lines.find(l => l.right)?.right)
+    if (canEdit && !editLine) {
+      const edit = toolButton(t('编辑工作区文件'), 'edit', () => openEditor(1))
       edit.className = 'edit-file'
       setWriteAccess(edit)
       actions.append(edit)
     }
     async function openEditor(line, column = 0, top) {
-      if (opening || editor || writeLocked()) return
+      if (pendingEdit?.header === header || editor || writeLocked()) return
       const { revision } = state
       const files = [{ path, stamp: target.stamp }]
-      opening = true
-      edit.setAttribute('aria-busy', 'true')
+      const opening = pendingEdit = { header }
+      header.setAttribute('aria-busy', 'true')
       try {
         const { text, original, token } = await api('editFile', { revision, files, layer, patchId })
-        if (diffSeq.get(container) !== seq || revision !== state.revision || writeLocked() || editor || mode !== 'work' || $('dialog').open) return
+        if (pendingEdit !== opening || diffSeq.get(container) !== seq || revision !== state.revision ||
+            writeLocked() || editor || mode !== 'work' || $('dialog').open) return
         fileMenu.close()
         const preview = [...actions.children]
+        const scroll = [...container.querySelectorAll('.code, .column')].map(({ scrollTop, scrollLeft }) => ({ scrollTop, scrollLeft }))
         const bar = container.querySelector('.diff-base')
         const count = bar.querySelector('.change-count')
         pane = editor = createFileEditor({
@@ -1061,7 +1259,8 @@ async function loadDiff(container, path, hash, previousPath, source) {
         pane.restore = () => {
           pane = null
           actions.replaceChildren(...preview)
-          changeMode(split)
+          changeMode(split, false)
+          container.querySelectorAll('.code, .column').forEach((node, i) => Object.assign(node, scroll[i]))
         }
         bar.replaceChildren(bar.firstChild, pane.nav, pane.status)
         if (count) pane.status.before(count)
@@ -1069,11 +1268,12 @@ async function loadDiff(container, path, hash, previousPath, source) {
         container.replaceChildren(header, bar, pane.host)
         updateOptions()
       } catch (err) {
+        if (pendingEdit !== opening) return
         if (pane) finishEdit()
         if (diffSeq.get(container) === seq) notify(err.message, true)
       } finally {
-        opening = false
-        edit.removeAttribute('aria-busy')
+        if (pendingEdit === opening) pendingEdit = null
+        if (pendingEdit?.header !== header) header.removeAttribute('aria-busy')
       }
     }
     const modes = el('div', 'diff-modes')
@@ -1081,13 +1281,13 @@ async function loadDiff(container, path, hash, previousPath, source) {
     const find = createDiffSearch()
     const wrapButton = toolButton(t('自动换行'), 'wrap', () => {
       wrap = !wrap
-      preference('diff.wrap', wrap ? '1' : '')
+      preference('diff.wrap', wrap)
       updateOptions()
     })
     wrapButton.className = 'diff-wrap'
     const syncButton = toolButton(t('同步横向滚动'), 'sync', () => {
       sync = !sync
-      preference('diff.sync', sync ? '1' : '')
+      preference('diff.sync', sync)
       updateOptions()
     })
     syncButton.className = 'diff-sync'
@@ -1103,7 +1303,8 @@ async function loadDiff(container, path, hash, previousPath, source) {
     }
     actions.append(el('b', 'positive', '+' + plus), el('b', 'negative', '−' + minus), find.button, wrapButton, syncButton, modes)
     header.append(actions)
-    function changeMode(value) {
+    function changeMode(value, focusSearch = true) {
+      if (split !== value) preference('diff.split', value)
       split = value
       pressed(one, !value)
       pressed(two, value)
@@ -1129,11 +1330,11 @@ async function loadDiff(container, path, hash, previousPath, source) {
         syncDiffChecks = () => selection.update(selected.get(path))
         syncDiffChecks()
       }
-      if (edit) bindEditLines(content, sources, openEditor)
+      if (editLine) bindEditLines(content, sources, openEditor, editLine)
       if (hunks.length > 1) bar.firstChild.after(hunkNav(content, hunks))
       container.replaceChildren(header, find.bar, bar, lines.length ? content : el('div', 'empty', t('没有可显示的文本差异')))
       updateOptions()
-      find.attach(sources)
+      find.attach(sources, focusSearch)
       if (truncated) container.append(el('div', 'banner', t('仅预览前 3,500 行或 24 万字符，统计不完整。')))
     }
     changeMode(split)
@@ -1153,7 +1354,7 @@ function selectLogRef(ref, fromPicker = false, path) {
   logRef = ref
   pickAnchor = null
   logPath = path
-  setHistoryPreview(!!path)
+  restoreHistoryPreview()
   if (path) showDetail = true
   limit = 150
   activeCommit = null
@@ -1193,8 +1394,24 @@ function canPick(targets) {
 function showCommitMenu(event, row, commit) {
   const targets = picked.has(commit.hash) ? [...picked.values()] : [commit]
   const label = targets.length > 1 ? t('已选提交：{0}', targets.length) : commit.hash.slice(0, 9) + ' · ' + commit.subject
+  commitMenu.close()
   $('commitMenu').append(el('small', 'truncate', label))
   commitMenu.item('cherryPick', t('挑选提交 · Cherry-pick'), 'cherry', () => workbench.pickCommits(targets, activeDetail), canPick(targets))
+  if (targets.length === 1) {
+    const writable = !writeLocked() && !!state.head
+    const local = writable && !!state.branch
+    commitMenu.item('revert', t('反向提交 · Revert'), 'undo', () => workbench.revertCommit(commit, activeDetail), local)
+    commitMenu.item('create', t('新建分支'), 'branchPlus', () => chooseBranch(true, commit), writable)
+    commitMenu.item('createTag', t('新建标签…'), 'tag', () => workbench.createTag(commit), writable)
+    if (commit.hash === state.head) {
+      commitMenu.item('amend', t('修订上次提交 · Amend'), 'edit', startAmend, local)
+      commitMenu.item('undo', t('撤销最近提交并保留改动'), 'undo', workbench.undoCommit, local && commit.parents.length)
+    } else {
+      commitMenu.item('resetSoft', t('软重置到此提交…'), 'history', () => workbench.resetSoft(commit), local)
+    }
+  } else if (targets.length === 2) {
+    commitMenu.item('compareCommits', t('比较提交'), 'columns', () => workbench.compareCommits(targets))
+  }
   commitMenu.item('copy', t('复制提交 ID'), 'copy', () => copyText(commit.hash))
   commitMenu.open(row, event)
 }
@@ -1226,22 +1443,28 @@ $('clearPicked').onclick = () => {
 $('compareCommits').onclick = () => workbench.compareCommits([...picked.values()])
 $('pickCommit').onclick = $('pickMany').onclick = () => workbench.pickCommits([...picked.values()], activeDetail)
 
+function clearLogPreview() {
+  $('log').classList.remove('detail-only')
+  maximize($('historyDiff'), false)
+  detailSeq++
+  activeDetail = null
+  $('inspect').hidden = true
+  $('inspect').removeAttribute('aria-busy')
+  diffSeq.delete($('historyDiff'))
+  $('historyDiff').replaceChildren()
+}
+
 async function loadLog(keepScroll = false, append = false) {
   commitMenu.close()
   window.clearTimeout(searchTimer)
   const seq = ++logSeq
   const box = $('timeline')
   if (!keepScroll) {
-    $('log').classList.remove('detail-only')
-    maximize($('historyDiff'), false)
-    detailSeq++
+    clearLogPreview()
     commits = []
     visibleCommits.clear()
     updatePicked()
     more = false
-    $('inspect').hidden = true
-    diffSeq.delete($('historyDiff'))
-    $('historyDiff').replaceChildren()
     box.onscroll = null
     box.resizeObserver?.disconnect()
     box.replaceChildren(el('div', 'empty', t('正在读取历史…')))
@@ -1264,6 +1487,8 @@ async function loadLog(keepScroll = false, append = false) {
     if (seq === logSeq) {
       box.onscroll = null
       box.resizeObserver?.disconnect()
+      clearLogPreview()
+      commits = []
       visibleCommits.clear()
       updatePicked()
       empty(box, localMessage(err.message), '', 'history')
@@ -1273,7 +1498,7 @@ async function loadLog(keepScroll = false, append = false) {
 
 function drawLog({ keepDetail = false, instant = false } = {}) {
   const query = $('findCommit').value
-  const rows = instant ? commits.filter(c => match([c.subject, c.hash, c.author, c.refs].join(' '), query)) : commits
+  const rows = instant ? commits.filter(c => [c.subject, c.hash, c.author, c.refs].some(value => match(value, query))) : commits
   commitMenu.close()
   visibleCommits = new Set(rows.map(row => row.hash))
   if (!visibleCommits.has(pickAnchor)) pickAnchor = null
@@ -1282,14 +1507,13 @@ function drawLog({ keepDetail = false, instant = false } = {}) {
   const showGraph = !logPath && !filtered
   const { graph, width } = showGraph ? layout(commits) : {}
   const box = $('timeline')
-  const scroll = box.scrollTop
+  const focused = box.contains(document.activeElement) && document.activeElement.value
+  const scroll = instant ? 0 : box.scrollTop
   box.onscroll = null
   box.resizeObserver?.disconnect()
   box.replaceChildren()
   if (!rows.length) {
-    $('log').classList.remove('detail-only')
-    maximize($('historyDiff'), false)
-    $('inspect').hidden = true
+    clearLogPreview()
     const none = logPath ? t('该文件暂无提交记录') : t('暂无提交')
     empty(box, instant ? t('正在读取历史…') : filtered ? t('没有匹配的提交') : none, '', 'history')
     return
@@ -1313,8 +1537,20 @@ function drawLog({ keepDetail = false, instant = false } = {}) {
       pickAnchor = c.hash
     }
     selectedRow = picked.has(c.hash) ? c : rows.find(r => picked.has(r.hash)) || c
-    showDetail = true
-    selectCommit(selectedRow)
+    selectCommit(selectedRow, { keepDetail: true, repeat: event.repeat })
+    syncCommitSelection()
+    updatePicked()
+  }
+  const rowHeight = 38
+  function focusRow(index) {
+    const selector = '.log-row[value="' + rows[index].hash + '"]'
+    if (!box.querySelector(selector) && box.onscroll) {
+      box.scrollTop = index * rowHeight
+      box.onscroll()
+    }
+    const node = box.querySelector(selector)
+    node?.focus({ preventScroll: true })
+    node?.scrollIntoView?.({ block: 'nearest' })
   }
   function rowAt(parent, index) {
     if (index === rows.length) {
@@ -1345,7 +1581,16 @@ function drawLog({ keepDetail = false, instant = false } = {}) {
     row.setAttribute('aria-haspopup', 'menu')
     row.oncontextmenu = event => showCommitMenu(event, row, c)
     row.onkeydown = event => {
-      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+      if (event.isComposing) return
+      const moves = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: rows.length - 1 }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && Object.hasOwn(moves, event.key)) {
+        event.preventDefault()
+        const next = moves[event.key]
+        if (!rows[next] || next === index) return
+        if (event.shiftKey) pickAnchor ||= c.hash
+        selectRow(next, event)
+        focusRow(next)
+      } else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
         event.preventDefault()
         showCommitMenu(event, row, c)
       } else if ((event.key === ' ' || event.key === 'Enter') && (event.ctrlKey || event.metaKey || event.shiftKey)) {
@@ -1355,34 +1600,42 @@ function drawLog({ keepDetail = false, instant = false } = {}) {
     }
     row.onclick = event => selectRow(index, event)
     row.ondblclick = () => {
+      if (!showDetail) {
+        showDetail = true
+        selectCommit(c)
+      }
       $('log').classList.toggle('detail-only')
       if (!compactHistory?.matches) previewHistoryFile()
     }
     parent.append(row)
   }
   const count = rows.length + (more && !instant ? 1 : 0)
-  if (count > 100) windowRows(box, count, 38, rowAt, scroll)
+  if (count > 100) windowRows(box, count, rowHeight, rowAt, scroll)
   else {
     for (let i = 0; i < count; i++) rowAt(box, i)
     box.scrollTop = scroll
   }
-  if (keepDetail && selectedRow && selectedRow.hash === activeCommit?.hash && !$('inspect').hidden) {
-    activeCommit = selectedRow
-  } else if (selectedRow) selectCommit(selectedRow)
+  selectCommit(selectedRow, { keepDetail })
+  if (focused && visibleCommits.has(focused)) focusRow(rows.findIndex(c => c.hash === focused))
 }
 
-async function selectCommit(c) {
+async function selectCommit(c, { keepDetail = false, repeat = false } = {}) {
+  const same = activeCommit?.hash === c.hash
+  if (!same) activePath = c.path || ''
+  activeCommit = c
+  const inspect = $('inspect')
+  if (keepDetail && same && showDetail && !inspect.hidden && (activeDetail || inspect.hasAttribute('aria-busy'))) return
   const seq = ++detailSeq
   diffSeq.delete($('historyDiff'))
   maximize($('historyDiff'), false)
-  if (activeCommit?.hash !== c.hash) activePath = c.path || ''
-  activeCommit = c
-  syncCommitSelection()
-  updatePicked()
   pressed($('hideDetail'), showDetail)
-  $('inspect').hidden = !showDetail
-  if (!showDetail) return
+  inspect.hidden = !showDetail
   activeDetail = null
+  if (!showDetail) {
+    inspect.removeAttribute('aria-busy')
+    return
+  }
+  inspect.setAttribute('aria-busy', 'true')
   const viewer = $('historyDiff')
   viewer.replaceChildren()
   $('historyPreview').disabled = $('historyGrouping').disabled = $('historyFold').disabled = true
@@ -1396,6 +1649,10 @@ async function selectCommit(c) {
   }
   message(t('正在加载…'))
   try {
+    if (repeat) {
+      await new Promise(resolve => window.setTimeout(resolve, 90))
+      if (seq !== detailSeq) return
+    }
     const detail = await api('detail', { hash: c.hash })
     if (seq !== detailSeq || !viewer.isConnected) return
     const actions = toolButton(t('历史操作'), 'layers', () => workbench.historyActions(c, detail, activePath))
@@ -1418,7 +1675,13 @@ async function selectCommit(c) {
     if (!viewer.hidden) previewHistoryFile()
   } catch (err) {
     if (seq === detailSeq && viewer.isConnected) message(localMessage(err.message))
+  } finally {
+    if (seq === detailSeq) inspect.removeAttribute('aria-busy')
   }
+}
+
+function restoreHistoryPreview() {
+  setHistoryPreview(!!logPath || (!compactHistory?.matches && !!preference('log.preview')))
 }
 
 function setHistoryPreview(open) {
@@ -1436,29 +1699,34 @@ function previewHistoryFile(full = false) {
 }
 
 $('historyPreview').onclick = () => {
-  if (compactHistory?.matches || $('historyDiff').hidden) return previewHistoryFile(compactHistory?.matches)
+  if (compactHistory?.matches) return previewHistoryFile(true)
+  preference('log.preview', $('historyDiff').hidden)
+  if ($('historyDiff').hidden) return previewHistoryFile()
   $('log').classList.remove('detail-only')
   setHistoryPreview(false)
 }
 
+function selectHistoryFile(node, full = false) {
+  if (activePath !== node.value) {
+    $('historyFiles').querySelector('.active')?.classList.remove('active')
+    node.classList.add('active')
+    activePath = node.value
+    $('historyDiff').replaceChildren()
+  }
+  previewHistoryFile(full)
+}
+
+bindListKeys($('historyFiles'), '.file-row button', selectHistoryFile)
 const drawHistoryFiles = createReviewTree($('historyFiles'), $('historyFold'), (node, file) => {
   activePath ||= file.path
+  node.value = file.path
   node.classList.toggle('active', activePath === file.path)
-  function select(full) {
-    if (activePath !== file.path) {
-      $('historyFiles').querySelector('.active')?.classList.remove('active')
-      node.classList.add('active')
-      activePath = file.path
-      $('historyDiff').replaceChildren()
-    }
-    previewHistoryFile(full)
-  }
-  node.onclick = () => select(compactHistory?.matches)
-  node.ondblclick = () => select(true)
+  node.onclick = () => selectHistoryFile(node, compactHistory?.matches)
+  node.ondblclick = () => selectHistoryFile(node, true)
   node.onkeydown = event => {
     if (event.key !== 'Enter') return
     event.preventDefault()
-    if (!event.repeat) select(true)
+    if (!event.repeat) selectHistoryFile(node, true)
   }
 })
 
@@ -1481,7 +1749,10 @@ async function historyFiles() {
   drawHistoryFiles(detail.files, grouping.value, state.name, detail.roots)
   if (reveal) $('historyFiles').querySelector('.active')?.scrollIntoView?.({ block: 'nearest' })
 }
-$('historyGrouping').onchange = historyFiles
+$('historyGrouping').onchange = () => {
+  preference('log.grouping', $('historyGrouping').value)
+  historyFiles()
+}
 
 function modal(title, confirm, action, confirmClass = 'primary') {
   branchMenu.close()
@@ -1501,6 +1772,7 @@ function modal(title, confirm, action, confirmClass = 'primary') {
     action?.()
   }
   $('body').replaceChildren()
+  $('dismissPush')?.remove()
   $('dialog').showModal()
   return $('body')
 }
@@ -1516,7 +1788,7 @@ function runBranchAction(op, branch, dest) {
   if (op === 'compare') return workbench.compareBranch(branch)
   if (op === 'compareWorktree') return workbench.compareWorktree(branch)
   if (op === 'merge') return confirmMerge(branch)
-  if (op === 'push') return workbench.pushDialog(branch)
+  if (op === 'push') return workbench.pushDialog({ chosen: branch })
   if (op === 'update' && branch.name === state.branch) return confirmUpdate()
   if (['renameBranch', 'deleteBranch', 'trackBranch', 'untrackBranch'].includes(op)) {
     return workbench.manageBranch(branch, op)
@@ -1533,7 +1805,7 @@ function trackingCollision(dest) {
 function chooseBranch(create = false, source, track = false, saved) {
   if (create) {
     const input = el('input', 'field')
-    const base = source ? { ref: source.ref, oid: source.oid, track } : {}
+    const base = source?.hash ? { hash: source.hash, confirmed: true } : source ? { ref: source.ref, oid: source.oid, track } : {}
     const box = modal(t('新建分支'), t('创建并切换'), () =>
       perform('create', { ...base, name: input.value.trim() }, '创建分支中…'))
     if (track) box.append(el('p', 'caution', t('同名本地分支已存在，请输入新的跟踪分支名。')))
@@ -1541,7 +1813,8 @@ function chooseBranch(create = false, source, track = false, saved) {
     input.setAttribute('aria-label', t('新分支名'))
     input.oninput = () => { $('ok').disabled = !input.value.trim() }
     $('ok').disabled = true
-    box.append(el('p', '', source ? t('基于「{0}」创建并切换，保留不冲突的本地变更。', source.name + ' · ' + source.oid.slice(0, 9))
+    const label = source?.hash ? source.hash.slice(0, 9) + ' · ' + source.subject : source && source.name + ' · ' + source.oid.slice(0, 9)
+    box.append(el('p', 'target', source ? t('基于「{0}」创建并切换，保留不冲突的本地变更。', label)
       : t('基于 {0} 创建，保留当前工作区变更。', state.branch || state.head.slice(0, 8))), input)
     input.focus()
     return
@@ -1690,16 +1963,17 @@ function confirmMerge(source) {
 
 function submit(both) {
   if ($('commit').disabled || (both && $('both').disabled)) return
-  const direct = both || $('quick').checked
-  if (direct && !hiddenCount() && !failedReview('commit')) {
+  const op = amendment ? 'amend' : 'commit'
+  if (!hiddenCount() && !failedReview(op)) {
     const files = [...selected.values()]
-    return perform('commit', { files, message: $('message').value, confirmed: true }, '正在提交…', both)
+    return perform(op, { files, message: $('message').value, confirmed: true }, '正在提交…', both)
   }
-  workbench.review(both)
+  workbench.review(both, op)
 }
 
-function tab(next) {
+function tab(next, remember = true) {
   if (!state) return
+  if (remember && next !== mode) preference('tab', next)
   maximize($('workDiff'), false)
   maximize($('historyDiff'), false)
   $('log').classList.remove('detail-only')
@@ -1718,7 +1992,7 @@ function tab(next) {
   $('saved').hidden = mode !== 'shelf' && mode !== 'stash'
   organizer.showSaved(mode)
   if (mode === 'log') {
-    setHistoryPreview(!!logPath)
+    restoreHistoryPreview()
     renderRefs()
     loadLog()
   }
@@ -1736,10 +2010,11 @@ $('repository').onchange = () => {
 $('logTab').onclick = () => tab('log')
 $('clearFileLog').onclick = () => selectLogRef(logRef)
 $('retry').onclick = $('refresh').onclick = () => refresh()
+$('reconnect').onclick = () => refresh({ renew: true })
 $('branch').onclick = () => chooseBranch()
 $('newBranch').onclick = () => chooseBranch(true)
 $('fetch').onclick = () => perform('fetch', {}, '正在抓取…')
-$('push').onclick = () => workbench.pushDialog()
+$('push').onclick = workbench.resumePush
 $('update').onclick = confirmUpdate
 function confirmUpdate() {
   workbench.updateDialog()
@@ -1751,8 +2026,14 @@ $('toggleComposer').onclick = () => {
 }
 $('commit').onclick = () => submit(false)
 $('both').onclick = () => submit(true)
+$('amendQuick').onchange = () => {
+  if ($('amendQuick').checked) return startAmend()
+  leaveAmend()
+  controls()
+}
 $('message').oninput = () => {
-  saveDraft(state, $('message').value)
+  if (generation) generation.edited = true
+  if (!amendment) saveDraft(state, $('message').value)
   const task = tasks.get(state.repoId)
   if (task) task.edited = true
   controls()
@@ -1762,6 +2043,15 @@ $('message').onkeydown = e => {
     e.preventDefault()
     submit(false)
   }
+}
+$('filter').onkeydown = $('findCommit').onkeydown = event => {
+  if (event.key !== 'ArrowDown' || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  const row = event.target === $('filter')
+    ? [...$('tree').querySelectorAll('.file-row button')].find(node => !node.closest('details:not([open])'))
+    : $('timeline').querySelector('.log-row')
+  if (!row) return
+  event.preventDefault()
+  row.focus()
 }
 $('filter').oninput = () => {
   filterFolds.clear()
@@ -1785,20 +2075,23 @@ function updateTreeToggle() {
   setTip(node, tip)
   node.replaceChildren(icon(collapse ? 'collapse' : 'expand'))
 }
-$('tree').addEventListener('toggle', event => {
-  if (event.target.parentElement === $('tree')) updateTreeToggle()
+$('tree').addEventListener('toggle', ({ target }) => {
+  if (target.dataset.foldId) setFolded(target.dataset.foldId, !target.open)
+  if (target.parentElement === $('tree')) updateTreeToggle()
 }, true)
 $('collapse').onclick = () => {
   const open = !hasOpenGroup()
   if (open) folded.clear()
   if (virtualGroups) {
     if (!open) for (const id of virtualGroups) folded.add(id)
+    saveFolds()
     return renderTree()
   }
-  for (const node of $('tree').querySelectorAll('details')) {
+  for (const node of $('tree').querySelectorAll('details[data-fold-id]')) {
     node.open = open
-    node.ontoggle?.()
+    if (!open) folded.add(node.dataset.foldId)
   }
+  saveFolds()
   updateTreeToggle()
 }
 function showViewOptions(open) {
@@ -1819,18 +2112,21 @@ document.addEventListener('keydown', e => {
   $('grouping').focus()
 })
 window.addEventListener('blur', () => showViewOptions(false))
-$('byDirectory').onchange = $('byModule').onchange = renderTree
-$('showIgnored').onchange = () => { readIgnored(); renderTree() }
+const refsKey = () => compactHistory?.matches ? 'log.compactRefs' : 'log.showRefs'
+function restoreRefs() {
+  showRefs(preference(refsKey()) ?? !compactHistory?.matches)
+}
 function showRefs(open) {
   $('log').classList.toggle('refs-hidden', !open)
   $('toggleRefs').setAttribute('aria-expanded', String(open))
 }
 $('toggleRefs').onclick = () => {
   $('log').classList.remove('detail-only')
-  showRefs($('log').classList.contains('refs-hidden'))
+  const open = $('log').classList.contains('refs-hidden')
+  preference(refsKey(), open)
+  showRefs(open)
 }
-showRefs(!compactHistory?.matches)
-compactHistory?.addEventListener?.('change', e => showRefs(!e.matches))
+compactHistory?.addEventListener?.('change', restoreRefs)
 
 function showColumns(open) {
   $('columnOptions').hidden = !open
@@ -1841,20 +2137,42 @@ $('columns').onclick = () => showColumns($('columnOptions').hidden)
 for (const type of ['click', 'focusin']) document.addEventListener(type, event => {
   if (!$('columnOptions').hidden && !$('logOptions').contains(event.target)) showColumns(false)
 }, true)
-for (const id of ['showAuthor', 'showTime', 'showHash']) {
-  const field = $(id)
-  const key = 'log.' + id
-  field.checked = preference(key) !== 'off'
-  const apply = () => $('timeline').classList.toggle('hide-' + id.slice(4).toLowerCase(), !field.checked)
-  field.onchange = () => { preference(key, field.checked ? '' : 'off'); apply() }
-  apply()
+function restoreViewPreferences(snapshot) {
+  preferencesReady = true
+  installPreferences(snapshot, request, () => notify('无法读写偏好设置，重启后可能无法恢复。请检查 ~/.config/git-dock/preferences.json。', true))
+  language.apply()
+  installSplitters()
+  wrap = preference('diff.wrap') ?? false
+  sync = preference('diff.sync') ?? false
+  split = preference('diff.split') ?? false
+  for (const id of ['byDirectory', 'byModule', 'showIgnored']) {
+    const field = $(id)
+    field.checked = preference('work.' + id) ?? false
+    field.onchange = () => {
+      preference('work.' + id, field.checked)
+      if (id === 'showIgnored') readIgnored()
+      renderTree()
+    }
+  }
+  restoreRefs()
+  showDetail = preference('log.showDetail') ?? true
+  pressed($('hideDetail'), showDetail)
+  $('historyGrouping').value = preference('log.grouping') || 'module'
+  for (const id of ['showAuthor', 'showTime', 'showHash']) {
+    const field = $(id)
+    const key = 'log.' + id
+    field.checked = preference(key) ?? true
+    const apply = () => $('timeline').classList.toggle('hide-' + id.slice(4).toLowerCase(), !field.checked)
+    field.onchange = () => { preference(key, field.checked); apply() }
+    apply()
+  }
 }
 $('findRef').oninput = renderRefs
 $('findCommit').oninput = () => {
   logSeq++
   window.clearTimeout(searchTimer)
-  drawLog({ instant: true })
-  searchTimer = window.setTimeout(() => loadLog(), 250)
+  drawLog({ instant: true, keepDetail: true })
+  searchTimer = window.setTimeout(() => loadLog(true), 250)
 }
 $('author').onchange = $('period').onchange = () => loadLog()
 $('hideDetail').onclick = () => {
@@ -1863,9 +2181,29 @@ $('hideDetail').onclick = () => {
     return
   }
   showDetail = !showDetail
+  preference('log.showDetail', showDetail)
   pressed($('hideDetail'), showDetail)
-  drawLog()
+  if (visibleCommits.has(activeCommit?.hash)) selectCommit(activeCommit)
 }
+
+let pressedCheck, resumeProbe
+$('tree').addEventListener('pointerdown', event => {
+  if (event.button === 0 && event.target.matches('input[type=checkbox]')) pressedCheck = event
+})
+function releaseCheck(event) {
+  const press = pressedCheck
+  if (!press || (event.type !== 'blur' && event.pointerId !== press.pointerId)) return
+  // Checkbox activation (click/change) follows pointerup, before the next task.
+  window.setTimeout(() => {
+    if (pressedCheck !== press) return
+    pressedCheck = null
+    resumeProbe?.()
+    resumeProbe = null
+  }, 0)
+}
+for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, releaseCheck, true)
+window.addEventListener('blur', releaseCheck)
+
 let probing = false
 async function probe() {
   const source = state
@@ -1876,16 +2214,20 @@ async function probe() {
     const { changed } = await api('probe', { fingerprint: source.fingerprint })
     if (!changed || state !== source || pendingWrite() || $('dialog').open) return
     const next = await api('state')
+    if (pressedCheck) await new Promise(resolve => { resumeProbe = resolve })
     if (!editor && source === state && !pendingWrite() && !$('dialog').open) {
       if (source.head === next.head && source.branch === next.branch) applyState(next, { source })
       else applyState(next)
     }
   } catch (err) {
-    if (state === source) notify(err.message, true)
+    if (state !== source) return
+    if (err.expired && canReconnect()) return refresh({ renew: true })
+    notify(err.message, true)
   } finally { probing = false }
 }
 window.setInterval(probe, 5000)
 window.addEventListener('focus', () => {
+  if (mode === 'work') return probe()
   if (state && !editor && !pendingWrite() && !$('dialog').open) refresh()
 })
 window.addEventListener('beforeunload', event => {
@@ -1921,7 +2263,7 @@ document.addEventListener('keydown', event => {
       action.click()
     } else if (key === 'escape' && viewer.classList.contains('maximized')) {
       maximize(viewer, false)
-      if (compact || mode === 'log') $(mode === 'work' ? 'tree' : 'historyFiles').querySelector('.active button, button.active')?.focus()
+      $(mode === 'work' ? 'tree' : 'historyFiles').querySelector('.active button, button.active')?.focus()
     } else if (key === 'escape' && $('log').classList.contains('detail-only')) $('log').classList.remove('detail-only')
     else return
   } else if (command && key === 'k' && !event.shiftKey) {
@@ -1952,7 +2294,7 @@ function changeLanguage() {
   $('author').options[0].text = t('所有作者')
   if (notice) $('toast').firstElementChild.textContent = notice()
   if (!state) {
-    if (startChoices) showStart(startChoices)
+    if (startChoices) showStart(startChoices, !$('reconnect').hidden)
     else $('status').textContent = t('正在读取工作区…')
     if (startError) $('startError').textContent = localMessage(startError)
     return
@@ -1963,7 +2305,6 @@ function changeLanguage() {
   if (mode === 'shelf' || mode === 'stash') organizer.showSaved(mode, true)
 }
 
-installSplitters()
 installTips()
 const systemLight = window.matchMedia?.('(prefers-color-scheme: light)')
 let hostTheme
@@ -1973,6 +2314,6 @@ function setTheme(theme) {
 }
 systemLight?.addEventListener?.('change', () => setTheme())
 setTheme()
-const request = connect(initLanguage(changeLanguage), setTheme)
+const language = initLanguage(changeLanguage)
+const { request, reconnect } = connect(language.setHostLocale, setTheme)
 refresh()
-translateUpdates = createUpdates(request, () => !!(loading || tasks.size || previews.size || editor?.dirty || state?.blocked), notify)

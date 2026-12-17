@@ -25,11 +25,9 @@
 </p>
 
 <p align="center">
-  <video src="./screenshot/getstarted.mp4" controls muted playsinline preload="metadata" width="100%"></video>
-</p>
-
-<p align="center">
-  <a href="https://raw.githubusercontent.com/kings1990/codex-gitdock/main/screenshot/getstarted.mp4"><strong>▶ Watch the GitDock walkthrough</strong></a> (25 sec, no audio)
+  <a href="./screenshot/getstarted.mp4">
+    <img src="./screenshot/getstarted.gif" width="100%" alt="GitDock demo">
+  </a>
 </p>
 
 ## Install the plugin
@@ -66,7 +64,7 @@ In the Codex desktop app, start a new session for a trusted local Git repository
 - **[Review changes](./docs/features.md#review-changes)** — Switch between unified and side-by-side diffs, search within a file, and jump between hunks.
 - **[Split commits](./docs/features.md#commit-changes)** — Select whole files or stage individual hunks and lines. Unrelated edits stay in your working tree.
 - **[Explore history](./docs/features.md#branches-and-history)** — Browse the commit graph, trace a file across renames, and compare branches.
-- **[Preview a push](./docs/features.md#preview-a-push)** — Check the remote URL, target branch, outgoing commits, and combined diff before pushing.
+- **[Preview a push](./docs/features.md#preview-a-push)** — Check the remote name, target branch, outgoing commits, and combined diff before pushing.
 - **[Keep working](./docs/features.md#background-tasks)** — While a Git operation runs in the background, review diffs, draft the next commit, or work in another independent repository.
 
 ## License

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, realpathSync, symlinkSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, realpathSync, symlinkSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { panelClient } from './panel-client.mjs'
@@ -26,7 +26,7 @@ function project(t, git = true, detached = false) {
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'groups.json'), JSON.stringify(groups))
   }
-  return { root, cwd, configure, ...client }
+  return { root, cwd, home, configure, ...client }
 }
 
 test('Serve a self-contained panel without network resources or credentials and reject arbitrary resource paths', async t => {
@@ -76,12 +76,23 @@ test('Forward only tool arguments and threadId, keep credentials out of content 
   assert.notEqual((await call(open))._meta['git-dock/session'], key)
   assert.ok(!JSON.stringify(result.content).includes(key))
   const request = ui(key, 'state', { repoId: 0 })
-  assert.equal((await call(request, 'thread-b')).isError, true)
+  const denied = await call(request, 'thread-b')
+  assert.equal(denied.isError, true)
+  assert.ok(!denied._meta?.['git-dock/sessionExpired'])
   assert.equal((await send('tools/call', request)).isError, true)
   assert.equal((await call(ui())).isError, true)
-  assert.equal((await call(ui('0'.repeat(64)))).isError, true)
+  const expired = await call(ui('0'.repeat(64)))
+  assert.equal(expired.isError, true)
+  assert.deepEqual(expired._meta, { 'git-dock/sessionExpired': true })
   assert.equal((await call(ui(key, 'state', null))).isError, true)
   assert.equal((await call(ui(key, 'select', { choice: 0 }))).isError, true)
+  const copy = ui(key, 'copyText', { text: null })
+  assert.match((await call(copy, 'thread-b')).content[0].text, /面板会话无效/)
+  for (const text of [null, ['file'], '', 'path\0file', 'a'.repeat(1_048_577)]) {
+    const invalid = await call(ui(key, 'copyText', { text }))
+    assert.equal(invalid.isError, true)
+    assert.match(invalid.content[0].text, /无效的复制内容/)
+  }
   const check = ui(key, 'pluginUpdate', { action: 'auto' })
   assert.equal((await call(check, 'thread-b')).isError, true)
   assert.equal((await call(check))._meta.gitDock.local, true)
@@ -91,6 +102,68 @@ test('Forward only tool arguments and threadId, keep credentials out of content 
   assert.ok(!JSON.stringify(state.content).includes('mcp.mjs'))
   request.arguments.data.repoId = 1
   assert.equal((await call(request)).isError, true)
+})
+
+test('Scope preference patches to approved settings, worktrees and previously displayed branches', async t => {
+  const { home, root, cwd, call, configure } = project(t)
+  const other = join(cwd, 'web')
+  execFileSync('git', ['init', '-q', '-b', 'main', other])
+  configure([[root, other]])
+  const session = (await call(open))._meta['git-dock/session']
+  const read = async (repoId = 0) => (await call(ui(session, 'state', { repoId })))._meta.gitDock
+  const patch = (changes, revision) => ui(session, 'preferences', { changes, revision })
+  const main = await read()
+  assert.deepEqual(main.preferences, { global: {}, repository: {} })
+  const save = patch({ draft: 'main draft', folds: ['ignored'], stars: ['refs/heads/main'], update: 'merge' }, main.revision)
+  assert.equal((await call(save, 'wrong-thread')).isError, true)
+  for (const invalid of [
+    patch({ draft: 'no scope' }), patch({ folds: ['x'] }, 'unknown'),
+    patch({ tab: 'delete' }), patch({ 'log.showDetail': 'false' }), patch({ 'sidebar.work': -1 }),
+    patch({ 'diff.wrap': true, amend: true }), patch({ selected: ['a'] }), patch({ filter: 'x' }),
+    patch({ update: 'force' }, main.revision), patch({ stars: [null] }, main.revision),
+    patch({ ['__proto__']: { tab: 'log' } }),
+    ui(session, 'preferences', { root: other, changes: { language: 'en' } })
+  ]) assert.equal((await call(invalid)).isError, true, JSON.stringify(invalid.arguments.data))
+
+  const peer = panelClient(home, root)
+  try {
+    const key = (await peer.call(open))._meta['git-dock/session']
+    await peer.call(ui(key))
+    const results = await Promise.all([
+      call(save), call(patch({ tab: 'shelf' })),
+      peer.call(ui(key, 'preferences', { changes: { 'diff.split': true } }))
+    ])
+    for (const result of results) {
+      assert.deepEqual(result.content, [])
+      assert.equal(result._meta.gitDock.saved, true)
+    }
+  } finally {
+    await peer.close()
+  }
+  const file = join(home, '.config/git-dock/preferences.json')
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600)
+  const global = { tab: 'shelf', 'diff.split': true }
+  assert.deepEqual((await read(1)).preferences, { global, repository: {} })
+  execFileSync('git', ['symbolic-ref', 'HEAD', 'refs/heads/topic'], { cwd: root })
+  const topic = await read()
+  assert.deepEqual(topic.preferences, { global, repository: { folds: ['ignored'], stars: ['refs/heads/main'], update: 'merge' } })
+  await call(patch({ draft: 'topic draft' }, topic.revision))
+  await call(patch({ draft: '' }, main.revision))
+  assert.equal((await read()).preferences.repository.draft, 'topic draft')
+  assert.ok(!readFileSync(file, 'utf8').includes('main draft'))
+})
+
+test('Keep a malformed preferences file intact without preventing workspace reads', async t => {
+  const { home, call, root, configure } = project(t)
+  configure([[root]])
+  const file = join(home, '.config/git-dock/preferences.json')
+  writeFileSync(file, '{incomplete')
+  const session = (await call(open))._meta['git-dock/session']
+  const state = (await call(ui(session)))._meta.gitDock
+  assert.equal(state.root, root)
+  assert.equal(state.preferences.unavailable, true)
+  assert.equal((await call(ui(session, 'preferences', { changes: { language: 'en' } }))).isError, true)
+  assert.equal(readFileSync(file, 'utf8'), '{incomplete')
 })
 
 test('Use legacy repository groups only when no new configuration exists', async t => {

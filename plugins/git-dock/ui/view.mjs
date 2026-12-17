@@ -26,6 +26,7 @@ const icons = {
   branch: 'M6 3v12m12-6c0 6-5 9-9 9 M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M21 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   up: 'm6 15 6-6 6 6', down: 'm6 9 6 6 6-6', right: 'm9 6 6 6-6 6', left: 'm15 6-6 6 6 6',
   commit: 'M2 12h5m10 0h5 M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
+  sparkles: 'M10 4c1 6 2 7 8 8-6 1-7 2-8 9-1-7-2-8-8-9 6-1 7-2 8-8ZM19 2v6m-3-3h6M19 16v5m-2.5-2.5h5',
   history: 'M3 4v5h5m-5 0a9 9 0 1 1 1 8m8-10v6l4 2',
   refresh: 'M3 4v5h5 M21 20v-5h-5 M3 9a9 9 0 0 1 17-1m1 7a9 9 0 0 1-17 1',
   cloud: 'M6 18a5 5 0 0 1 0-10 7 7 0 0 1 13 2 4 4 0 0 1-1 8 M12 11v10m-3-3 3 3 3-3',
@@ -123,6 +124,12 @@ const fileIcons = buildFileIcons()
 
 export const displayPath = path => path.replaceAll('\n', '↵').replaceAll('\t', '⇥')
 
+export function absolutePath(root, path) {
+  const sep = root.startsWith('/') ? '/' : '\\'
+  const base = root.endsWith(sep) ? root : root + sep
+  return base + (sep === '/' ? path : path.replaceAll('/', sep))
+}
+
 export function fileCaption(file, byDirectory, byModule = false, label = '') {
   const { path } = file
   const slash = path.lastIndexOf('/')
@@ -187,6 +194,21 @@ function groupModules(files, roots) {
     }
     return { ...file, module: modules.has('.') ? '.' : '' }
   })
+}
+
+export function bindListKeys(list, selector, select = node => node.click()) {
+  list.onkeydown = event => {
+    if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+    const row = event.target.closest(selector)
+    if (!row) return
+    event.preventDefault()
+    const rows = [...list.querySelectorAll(selector)].filter(node => !node.closest('details:not([open])'))
+    const next = rows[rows.indexOf(row) + (event.key === 'ArrowDown' ? 1 : -1)]
+    if (!next) return
+    next.focus()
+    select(next)
+  }
 }
 
 export function createReviewTree(tree, fold, bindFile) {
@@ -464,7 +486,7 @@ export function bindChangeChecks(content, sources, changes, bar, onChange) {
       const checked = rows ? rows.has(group[0].row) : !!file
       checks[i].checked = checked
       if (checked) n++
-      for (const line of group) sources.get(line)[0].parentElement.classList.toggle('included', checked)
+      for (const line of group) sources.get(line)?.[0].parentElement.classList.toggle('included', checked)
     })
     count.textContent = t('已选 {0} / {1} 处', n, changes.length)
   }
@@ -578,7 +600,17 @@ export function codeView(lines, split, hunkAction) {
   }
   for (const [left, right] of pairs) {
     if (left?.type === 'remove' && right?.type === 'add' && left.text.length + right.text.length <= 4096) {
-      emphasizePair(sources.get(left)[0], sources.get(right)[0])
+      const before = sources.get(left)[0], after = sources.get(right)[0]
+      emphasizePair(before, after)
+      // Keep both Git rows for selection, but index only the visible row for search.
+      if (!split && right.row === left.row + 1 && left.text.length > 2 &&
+          !before.childElementCount && after.childElementCount) {
+        before.parentElement.remove()
+        sources.delete(left)
+        const row = after.parentElement
+        row.classList.replace('add', 'inline-edit')
+        row.firstChild.textContent = left.left
+      }
     }
   }
   return { content, sources, hunks }
@@ -721,13 +753,13 @@ export function createDiffSearch() {
     select(current + (event.shiftKey ? -1 : 1))
   }
 
-  function attach(rows) {
+  function attach(rows, focus = true) {
     sources = rows
     button.hidden = !sources.size
     if (!bar.hidden) {
       marked.clear()
       search(hits[current])
-      input.focus({ preventScroll: true })
+      if (focus) input.focus({ preventScroll: true })
     }
   }
   return { button, bar, attach }

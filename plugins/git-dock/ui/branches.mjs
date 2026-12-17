@@ -1,21 +1,14 @@
 import { el, icon, button, toolButton, setTip, createMenu } from './view.mjs'
 import { t } from './i18n.mjs'
+import { preference } from './preferences.mjs'
 
-const starsByRoot = new Map()
-
-function branchStars(root) {
-  const key = 'git-desk.stars:' + root
-  if (!starsByRoot.has(root)) {
-    let saved
-    try { saved = JSON.parse(window.localStorage.getItem(key)) } catch {}
-    starsByRoot.set(root, new Set(Array.isArray(saved) ? saved : []))
-  }
-  const stars = starsByRoot.get(root)
+function branchStars(state) {
+  const stars = new Set(preference('stars', undefined, state))
   return {
     has: ref => stars.has(ref),
     toggle(ref) {
       if (!stars.delete(ref)) stars.add(ref)
-      try { window.localStorage.setItem(key, JSON.stringify([...stars])) } catch {}
+      preference('stars', [...stars], state)
     }
   }
 }
@@ -145,7 +138,7 @@ export function createBranchMenu(menu, dialog, getState, run, locked) {
 export function renderRefTree(container, state, { query, expanded, active, select, context, picker = false }) {
   const filter = query.trim().toLowerCase()
   const current = 'refs/heads/' + state.branch
-  const stars = picker && branchStars(state.root)
+  const stars = picker && branchStars(state)
   const starButtons = new Map()
   const heads = new Map()
   const groups = { heads: [], remotes: [], tags: [] }

@@ -19,8 +19,8 @@
       <small id="branchSync"></small>
     </div>
     <nav>
-      <button id="workTab" aria-pressed="true" data-hint="查看工作区变更并提交"><i data-icon="commit"></i><span class="caption" data-i18n="提交"></span><small id="total">0</small></button>
-      <button id="shelfTab" data-hint="查看当前工作树的搁置和回滚备份" aria-pressed="false"><i data-icon="shelf"></i><span class="caption" data-i18n="搁置"></span></button>
+      <button id="workTab" aria-pressed="true" data-hint="查看工作区变更并提交"><span class="work-icon" aria-hidden="true"><i data-icon="commit"></i><span id="workDot" hidden></span></span><span class="caption" data-i18n="提交"></span></button>
+      <button id="shelfTab" data-hint="查看当前工作树的搁置" aria-pressed="false"><i data-icon="shelf"></i><span class="caption" data-i18n="搁置"></span></button>
       <button id="stashTab" data-hint="查看仓库共享的 Git Stash" aria-pressed="false"><i data-icon="archive"></i><span class="caption" data-i18n="储藏"></span></button>
       <button id="logTab" data-hint="查看提交历史、分支与标签" aria-pressed="false"><i data-icon="history"></i><span class="caption" data-i18n="日志"></span></button>
     </nav>
@@ -29,15 +29,10 @@
       <span class="divider"></span>
       <button id="fetch" data-hint="抓取远端引用，不修改工作区" disabled><i data-icon="cloud"></i></button>
       <button id="update" data-hint="从上游远端更新当前分支" disabled><i data-icon="download"></i></button>
-      <button id="push" data-hint="确认后推送当前分支的所有未同步提交" disabled><i data-icon="upload"></i></button>
+      <button id="push" data-hint="确认后推送当前分支的所有未同步提交" aria-haspopup="dialog" aria-controls="dialog" disabled><i data-icon="upload"></i></button>
     </div>
   </header>
   <div class="banner" id="warning" hidden></div>
-  <div id="followUps" class="row" hidden>
-    <button id="resumePush" hidden></button>
-    <button id="retryUpdate" data-i18n="更新后重新预览" hidden></button>
-    <button id="dismissPush" data-hint="关闭" hidden><i data-icon="close"></i></button>
-  </div>
   <section id="start" class="scroll" aria-labelledby="startTitle" hidden>
     <div>
       <div class="row"><img width="26" height="26" src="/mark.svg" alt=""><strong>GitDock</strong></div>
@@ -46,11 +41,12 @@
       <div id="choices"></div>
       <p id="startError" role="alert" hidden></p>
       <button id="retry" data-hint="重新读取工作区" class="outline" hidden><i data-icon="refresh"></i></button>
+      <button id="reconnect" class="outline" hidden><i data-icon="refresh"></i><span data-i18n="重新连接"></span></button>
     </div>
   </section>
   <main id="work">
     <aside>
-      <div class="pane-heading"><strong data-i18n="工作区变更"></strong><span class="grow"></span>
+      <div class="pane-heading"><strong data-i18n="工作区变更"></strong><small id="total" hidden></small><span class="grow"></span>
         <div id="groupingControl">
           <button id="grouping" data-hint="分组与显示" aria-controls="viewOptions" aria-expanded="false"><i data-icon="tree"></i><i data-icon="down"></i></button>
           <div id="viewOptions" role="group" aria-labelledby="grouping" hidden>
@@ -68,7 +64,7 @@
         <button id="shelve" data-hint="将勾选项搁置到当前工作树的 Shelf" disabled><i data-icon="shelve"></i></button>
         <button id="stash" data-hint="将勾选项存入仓库共享的 Git Stash" disabled><i data-icon="stash"></i></button>
         <span class="divider"></span>
-        <button id="rollback" class="danger" data-hint="先备份到搁置，再将勾选的已跟踪文件还原到 HEAD" disabled><i data-icon="undo"></i></button>
+        <button id="rollback" class="danger" data-hint="回滚所选变更" disabled><i data-icon="undo"></i></button>
       </div>
       <div class="search" id="fileSearch">
         <i data-icon="search"></i><input id="filter" type="search" data-placeholder="按文件名或路径筛选">
@@ -82,20 +78,33 @@
             <i data-icon="right"></i><strong data-i18n="提交"></strong><small id="draft" data-i18n="草稿" hidden></small>
             <span id="count"></span>
           </button>
-          <button id="commitIndex" data-hint="提交暂存版本" disabled><i data-icon="layers"></i><small id="stagedCount" aria-hidden="true" hidden></small></button>
-          <button id="commitOptions" data-hint="最近一次提交" disabled><i data-icon="undo"></i></button>
+          <button id="commitIndex" data-hint="提交暂存版本" hidden disabled><i data-icon="layers"></i><small id="stagedCount" aria-hidden="true"></small></button>
         </div>
         <div id="commitFields" hidden>
+          <div id="amendInfo" hidden>
+            <details>
+              <summary class="truncate"></summary>
+              <div id="amendFiles"></div>
+            </details>
+            <span class="hint" id="amendScope"></span>
+          </div>
           <div class="commit-editor">
             <textarea id="message" rows="3" maxlength="10000" spellcheck="false" data-placeholder="描述这次修改…" data-label="提交信息"></textarea>
             <div class="row" id="composerTools">
-              <button id="amendQuick" data-hint="修订上次提交 · Amend"><i data-icon="edit"></i></button>
+              <label class="hint" data-hint="修订上次提交 · Amend"><input id="amendQuick" type="checkbox" disabled>Amend</label>
               <button id="recentMessages" data-hint="最近提交信息"><i data-icon="history"></i></button>
-              <label class="hint"><input type="checkbox" id="keepDraft"><span data-i18n="保存草稿"></span></label>
+              <span id="generationStatus" class="hint" role="status"></span>
+              <button id="generateMessage" data-hint="用 Codex 生成提交信息" disabled><i data-icon="sparkles"></i></button>
+            </div>
+            <div id="messageSuggestion" hidden>
+              <div id="suggestedMessage" class="scroll" aria-live="polite"></div>
+              <div class="row">
+                <button id="applySuggestion" data-hint="替换草稿"><i data-icon="check"></i></button>
+                <button id="dismissSuggestion" data-hint="忽略建议"><i data-icon="close"></i></button>
+              </div>
             </div>
           </div>
           <div class="row commit-actions">
-            <label class="hint" data-hint="仅影响普通提交：本次会话内，勾选项全部可见且不是失败重试时跳过二次确认。"><input type="checkbox" id="quick"><span data-i18n="快速提交"></span></label>
             <button id="commit" data-hint="提交勾选的文件" class="primary" disabled><i data-icon="commitCheck"></i><span class="caption" data-i18n="提交"></span></button>
             <button id="both" data-hint="直接在本地提交勾选的改动，预览后再确认推送" class="outline" disabled><i data-icon="commitPush"></i><span class="caption" data-i18n="提交并推送"></span></button>
           </div>
@@ -171,10 +180,8 @@
     <button id="activity" data-hint="任务与 Git 命令" disabled><i data-icon="lines"></i></button>
     <span id="phase" class="truncate"></span><button id="stopJob" data-hint="取消" hidden><i data-icon="close"></i></button>
     <span class="led"></span><span id="status" role="status">GitDock</span><span id="elapsed" hidden></span>
-    <span class="divider"></span><span id="location" class="truncate"></span><span class="grow"></span>
-    <span class="remote"><i data-icon="branch"></i><span id="tracking"></span></span>
-    <span id="sync"></span><span class="divider"></span>
-    <button id="pluginUpdates" aria-haspopup="dialog" data-hint="关于与更新"><i data-icon="download"></i></button>
+    <span class="grow"></span><span id="sync"></span>
+    <button id="pluginUpdates" aria-haspopup="dialog" data-hint="关于与更新" disabled><i data-icon="download"></i></button>
     <label class="language"><i data-icon="globe"></i><span id="languageCode"></span><select id="language" data-hint="切换界面语言"></select></label>
   </footer>
   <div id="fileMenu" role="menu" class="scroll context-menu" data-label="文件操作" hidden></div>
@@ -185,7 +192,7 @@
   <dialog id="updateDialog" aria-labelledby="updateTitle">
     <div class="row">
       <img width="24" height="24" src="/mark.svg" alt="">
-      <h2 id="updateTitle" data-i18n="关于与更新"></h2><span class="grow"></span>
+      <h2 id="updateTitle" tabindex="-1" autofocus data-i18n="关于与更新"></h2><span class="grow"></span>
       <button id="closeUpdates" data-hint="关闭"><i data-icon="close"></i></button>
     </div>
     <section class="plugin-version">
@@ -209,7 +216,7 @@
     </div>
   </dialog>
   <dialog id="dialog" aria-labelledby="title">
-    <div class="row"><h2 id="title"></h2><span class="grow"></span><button id="cancel" data-hint="关闭"><i data-icon="close"></i></button></div>
+    <div class="row"><h2 id="title" tabindex="-1" autofocus></h2><span class="grow"></span><button id="cancel" data-hint="关闭"><i data-icon="close"></i></button></div>
     <div id="body"></div>
     <div class="dialog-actions"><button id="back" class="outline"><i data-icon="close"></i><span data-i18n="取消"></span></button><button id="ok" class="primary"><i data-icon="check"></i><span></span></button></div>
   </dialog>

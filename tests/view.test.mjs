@@ -4,7 +4,14 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { JSDOM } from 'jsdom'
-import { codeView, createDiffSearch, fileIcon, fileStatusCode, icon, layout, paired, parsePatch } from '../plugins/git-dock/ui/view.mjs'
+import { absolutePath, bindChangeChecks, codeView, createDiffSearch, fileIcon, fileStatusCode, icon, layout, paired, parsePatch } from '../plugins/git-dock/ui/view.mjs'
+
+test('Join Git paths to native worktree roots without changing literal backslashes on POSIX', () => {
+  assert.equal(absolutePath('/', 'src/a\\b'), '/src/a\\b')
+  assert.equal(absolutePath('C:\\', 'src/main.js'), 'C:\\src\\main.js')
+  assert.equal(absolutePath('D:\\my repo', 'src/main.js'), 'D:\\my repo\\src\\main.js')
+  assert.equal(absolutePath('\\\\host\\share\\repo', 'src/main.js'), '\\\\host\\share\\repo\\src\\main.js')
+})
 
 test('Resolve icons by filename before extension and use a document icon for unknown files', t => {
   const { window } = new JSDOM()
@@ -76,6 +83,29 @@ test('Strip only Git markers and preserve leading operators, indentation and bla
     assert.deepEqual(text('add'), ['++i', '  value += 1', ''])
     assert.deepEqual(text('context'), split ? ['\treturn i', '\treturn i'] : ['\treturn i'])
   }
+})
+
+test('Show a character insertion once in unified view without changing Git selection or the split view', t => {
+  const { window } = new JSDOM('<div id="bar"><span></span></div>')
+  globalThis.document = window.document
+  t.after(() => { delete globalThis.document; window.close() })
+  const { lines, changes } = parsePatch('@@ -7 +8 @@\n-## License\n+## Licensea\n')
+  const { content, sources } = codeView(lines, false)
+  document.body.append(content)
+  assert.equal(content.querySelectorAll('.line:not(.hunk)').length, 1)
+  assert.equal(content.querySelector('.remove'), null)
+  assert.deepEqual([...content.querySelectorAll('.line:not(.hunk) .num')].map(n => n.textContent), ['7', '8'])
+  assert.equal(content.querySelector('.inline-change').textContent, 'a')
+  assert.equal(sources.size, 1)
+  assert.equal(sources.get(changes[0][1])[0].textContent, '## Licensea')
+  let selected
+  const selection = bindChangeChecks(content, sources, changes, document.getElementById('bar'), groups => { selected = groups })
+  selection.update(null)
+  selection.checks[0].click()
+  assert.deepEqual(selected[0].map(line => line.row), [1, 2])
+  const split = codeView(lines, true).content
+  assert.equal(split.querySelector('.remove .source').textContent, '## License')
+  assert.equal(split.querySelector('.add .inline-change').textContent, 'a')
 })
 
 test('Search by line without matching markers, numbers or duplicate context and retain the active match across views', t => {
