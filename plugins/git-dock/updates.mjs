@@ -47,10 +47,25 @@ async function refreshMarket(codex, market) {
   return result.upgradedRoots.includes(market.root)
 }
 
+async function installedPlugin(codex, marketplace) {
+  // An unscoped list also waits for unrelated remote marketplaces.
+  const result = await codex('list', '--marketplace', marketplace).catch(err => {
+    if (err.code === 'ENOENT') throw Error('Codex CLI not found. Install it with npm install -g @openai/codex.')
+    if (err.code === 'ETIMEDOUT' || (err.killed && err.signal === 'SIGTERM')) {
+      throw Error('Codex CLI timed out. Retry: codex plugin list --marketplace ' + marketplace + ' --json')
+    }
+    if (/unrecognized subcommand|unknown (?:command|option)|unexpected argument/i.test(err.stderr || err.message)) {
+      throw Error('Update Codex CLI to a version that supports codex plugin list --marketplace and --json.')
+    }
+    throw err
+  })
+  if (!Array.isArray(result?.installed)) throw Error('Invalid Codex plugin list for ' + marketplace + '.')
+  return result.installed.find(p => p.installed && p.pluginId === 'git-dock@' + marketplace)
+}
+
 async function installedVersion(codex, market) {
-  const { installed } = await codex('list', '--marketplace', 'git-dock')
-  return installed.find(p => p.pluginId === plugin && p.installed && p.enabled &&
-    p.marketplaceSource?.source === market.source)?.version
+  const entry = await installedPlugin(codex, 'git-dock')
+  if (entry?.enabled && entry.marketplaceSource?.source === market.source) return entry.version
 }
 
 async function verifyCache(dir, repository, version) {
@@ -134,14 +149,10 @@ export async function installFromGitHub({
   if (!githubRepository.test(repository)) throw Error('Invalid GitDock repository.')
   const dir = join(home, 'git-dock')
   const result = await withUpdateLock(dir, async () => {
-    const { installed } = await codex('list').catch(err => {
-      if (err.code === 'ENOENT') throw Error('Codex CLI not found. Install it with npm install -g @openai/codex.')
-      throw Error('Check that Codex CLI supports plugins. ' + err.message)
-    })
-    if (installed.some(p => p.installed && p.pluginId === 'git-dock@git-dock-local')) {
+    if (await installedPlugin(codex, 'git-dock-local')) {
       throw Error('Local edition detected. To switch to GitHub, run codex plugin remove git-dock@git-dock-local first.')
     }
-    const entry = installed.find(p => p.installed && p.pluginId === plugin)
+    const entry = await installedPlugin(codex, 'git-dock')
     if (entry && !entry.enabled) throw Error('GitDock is disabled. Enable it in Codex before updating.')
     const current = entry?.version
     let market = await verifiedMarket(codex, repository)
