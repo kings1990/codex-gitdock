@@ -4,7 +4,7 @@
     {
       "name": "git-dock",
       "source": "./git-dock",
-      "version": "0.0.1",
+      "version": "0.4.0",
       "description": "Visual Git workspace for Codex",
       "displayName": "GitDock",
       "displayName_i18n": {
