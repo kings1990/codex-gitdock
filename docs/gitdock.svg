@@ -1,27 +1,43 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 800 106" width="800" height="106" role="img" aria-labelledby="title">
   <title id="title">Codex GitDock</title>
+  <style>
+    @media (prefers-color-scheme: light) {
+      .wordmark { fill: #1f2328; }
+    }
+    @media (prefers-color-scheme: dark) {
+      .wordmark { fill: #e6edf3; }
+      .blue { stop-color: #63aff1; }
+      .violet { stop-color: #a78afa; }
+      .berry { stop-color: #e67aba; }
+      .coral { stop-color: #ff916f; }
+    }
+  </style>
   <defs>
-    <linearGradient id="blue" x2="1" y2="0.35">
-      <stop stop-color="#168bff"/>
-      <stop offset="1" stop-color="#304bfa"/>
+    <linearGradient id="c" gradientUnits="userSpaceOnUse" x1="24" y1="18" x2="56" y2="86">
+      <stop class="blue" stop-color="#3175c9"/>
+      <stop class="violet" offset="1" stop-color="#805ddc"/>
+    </linearGradient>
+    <linearGradient id="g" xlink:href="#c">
+      <stop class="violet" stop-color="#805ddc"/>
+      <stop class="berry" offset="1" stop-color="#bf488f"/>
+    </linearGradient>
+    <linearGradient id="d" xlink:href="#c">
+      <stop class="berry" stop-color="#bf488f"/>
+      <stop class="coral" offset="1" stop-color="#c74d36"/>
     </linearGradient>
     <path id="o" fill-rule="evenodd" d="M31.5 31C49.5 31 63 44 63 62S49.5 93 31.5 93 0 80 0 62 13.5 31 31.5 31ZM31.5 44.5C22 44.5 15 51.5 15 62S22 79.5 31.5 79.5 48 72.5 48 62 41 44.5 31.5 44.5Z"/>
   </defs>
-  <g fill="url(#blue)">
-    <path fill-rule="evenodd" d="M66.9 16.15A42 42 0 0 0 3.3 57C6 49 12 43 21.8 40.3A26 26 0 0 1 56.6 28.7 12.5 12.5 0 1 0 66.9 16.15ZM64 28a5 5 0 1 0 10 0 5 5 0 1 0-10 0Z"/>
-    <path fill="#2354ff" fill-rule="evenodd" d="M3.9 60.7A42 42 0 0 0 66.9 87.85 12.5 12.5 0 1 0 56.6 75.3 26 26 0 0 1 20.5 43.3C12 46 6 52.5 3.9 60.7ZM64 76a5 5 0 1 0 10 0 5 5 0 1 0-10 0Z"/>
+  <g class="wordmark" fill="#767676">
+    <path fill="url(#c)" fill-rule="evenodd" d="M66.9 16.15A42 42 0 0 0 3.3 57C6 49 12 43 21.8 40.3A26 26 0 0 1 56.6 28.7 12.5 12.5 0 1 0 66.9 16.15ZM64 28a5 5 0 1 0 10 0 5 5 0 1 0-10 0Z"/>
+    <path fill="url(#c)" fill-rule="evenodd" d="M3.9 60.7A42 42 0 0 0 66.9 87.85 12.5 12.5 0 1 0 56.6 75.3 26 26 0 0 1 20.5 43.3C12 46 6 52.5 3.9 60.7ZM64 76a5 5 0 1 0 10 0 5 5 0 1 0-10 0Z"/>
     <use xlink:href="#o" x="86"/>
     <path transform="translate(154)" fill-rule="evenodd" d="M46 9H61V92H46V84C42 89.5 35 93 27 93 12 93 0 80 0 62S12 31 27 31C35 31 42 34.5 46 40ZM31 44.5C22 44.5 15 51.5 15 62S22 79.5 31 79.5 46 72.5 46 62 40 44.5 31 44.5Z"/>
     <path transform="translate(222)" fill-rule="evenodd" d="M60 67H15C16.5 76 22 81 31 81 37 81 42 78 44 73H59C55 86 44 93 31 93 12.5 93 0 80 0 62S12.5 31 30.5 31C48.5 31 60.5 44 60.5 61Q60.5 64 60 67ZM15 56H45.5C44.5 48 39 43 30.5 43S17 48 15 56Z"/>
     <path transform="translate(284)" d="M1 32H18L31 51 43.5 32H60L39 61 61 92H44L30 71 16.5 92H0L22 61Z"/>
-  </g>
-  <g fill="#f03c2e">
-    <path transform="translate(371)" d="M77 35H59C55 28.5 49 25 40.5 25 26 25 16 36 16 52S26 79 41 79C53 79 61 72 63 61H38V48H80V53C80 76 64 93 40.5 93 17 93 0 76 0 52S17 11 40.5 11C58 11 71.5 20 77 35Z"/>
+    <path transform="translate(371)" fill="url(#g)" d="M77 35H59C55 28.5 49 25 40.5 25 26 25 16 36 16 52S26 79 41 79C53 79 61 72 63 61H38V48H80V53C80 76 64 93 40.5 93 17 93 0 76 0 52S17 11 40.5 11C58 11 71.5 20 77 35Z"/>
     <circle cx="468" cy="15" r="9.5"/>
     <path d="M460.5 32H475.5V92H460.5ZM492 16H507V32H520V45H507V71Q507 79 515 79H520V92H511Q492 92 492 73V45H482V32H492Z"/>
-  </g>
-  <g fill="#2354ff">
-    <path transform="translate(529)" fill-rule="evenodd" d="M0 12H29C55 12 71 28 71 52S55 92 29 92H0ZM16 26V78H28C45 78 55 68 55 52S45 26 28 26Z"/>
+    <path transform="translate(529)" fill="url(#d)" fill-rule="evenodd" d="M0 12H29C55 12 71 28 71 52S55 92 29 92H0ZM16 26V78H28C45 78 55 68 55 52S45 26 28 26Z"/>
     <use xlink:href="#o" x="605"/>
     <path transform="translate(673)" d="M59 53H43.5C41.5 47 37 44 30 44 21 44 15 51 15 62S21 80 30 80C37 80 41.5 77 43.5 71H59C56.5 84 45 93 30 93 12.5 93 0 80 0 62S12.5 31 30 31C45 31 56.5 40 59 53Z"/>
     <path transform="translate(740)" d="M0 9H15V58L36 32H55L30 61 57 92H37L15 65V92H0Z"/>
