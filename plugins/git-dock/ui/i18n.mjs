@@ -1,4 +1,5 @@
 import { locales, messages } from './messages.mjs'
+import { preference } from './preferences.mjs'
 
 const codes = Object.keys(locales)
 let locale = 'zh-CN'
@@ -60,39 +61,27 @@ export function time(value) {
 
 export function initLanguage(onChange) {
   const select = document.getElementById('language')
-  const key = 'git-desk.language'
-  let hostLocale, preference = 'auto'
-  // Sandboxed MCP panels may deny access to storage even when reading it.
-  try {
-    const saved = window.localStorage.getItem(key)
-    if (codes.includes(saved)) preference = saved
-  } catch {}
+  let hostLocale
   select.add(new Option('', 'auto'))
   for (const code of codes) select.add(new Option(locales[code], code))
-  select.value = preference
 
   function apply() {
-    const next = preference === 'auto' ? resolveLocale([hostLocale, ...navigator.languages, navigator.language]) : preference
+    const saved = preference('language')
+    const value = codes.includes(saved) ? saved : 'auto'
+    if (!select.closest('dialog').open) select.value = value
+    const next = value === 'auto' ? resolveLocale([hostLocale, ...navigator.languages, navigator.language]) : value
     if (dateFormat && next === locale) return
     locale = next
     document.documentElement.lang = locale
     dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' })
     select.options[0].text = t('跟随系统')
-    document.getElementById('languageCode').textContent = locale === 'zh-CN' ? '中' : 'EN'
     onChange()
-  }
-  select.onchange = () => {
-    preference = select.value
-    try {
-      if (preference === 'auto') window.localStorage.removeItem(key)
-      else window.localStorage.setItem(key, preference)
-    } catch {}
-    apply()
   }
   window.addEventListener('languagechange', apply)
   apply()
-  return value => {
+  function setHostLocale(value) {
     hostLocale = value
     apply()
   }
+  return { apply, setHostLocale }
 }

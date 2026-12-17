@@ -1,7 +1,8 @@
-import { mergeControls, preference } from './extras.mjs'
+import { hasConflictMarkers, mergeControls } from './extras.mjs'
+import { preference } from './preferences.mjs'
 import { t, localMessage } from './i18n.mjs'
-import { button, el, icon, toolButton } from './view.mjs'
-import { pushReview } from './push.mjs'
+import { button, el, icon, setTip, toolButton } from './view.mjs'
+import { pushReview, pushTargetField } from './push.mjs'
 
 export function createTools({ api, perform, modal, getState, selectedFiles, matchesFilter, failedReview, setWriteAccess, run, locked, openTree, draftKey }) {
   const $ = id => document.getElementById(id)
@@ -83,9 +84,10 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     return list
   }
 
-  function review(both = false, index = false) {
+  function review(both = false, op = 'commit') {
     const s = getState()
-    const op = index ? 'commitIndex' : 'commit'
+    const index = op === 'commitIndex'
+    const amend = op === 'amend'
     const retry = failedReview(op)
     const selected = new Map(selectedFiles().map(f => [f.path, f]))
     const files = index ? stagedFiles().map(f => {
@@ -99,10 +101,12 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     const message = field('reviewMessage', t('提交信息'), 'textarea')
     message.value = index && retry ? retry.message : $('message').value
     message.maxLength = 10000
-    const title = index ? t('提交暂存版本') : t('确认提交范围')
-    const box = page(title, both ? t('提交并预览推送') : t('提交'), () => {
+    const title = amend ? t('修订上次提交 · Amend') : index ? t('提交暂存版本') : t('确认提交范围')
+    const confirm = amend ? (both ? t('修订并推送') : t('确认修订')) : both ? t('提交并预览推送') : t('提交')
+    const box = page(title, confirm, () => {
       perform(op, { files: describe([...included]), message: message.value, confirmed: true }, '正在提交…', both)
-    })
+    }, amend)
+    if (amend) box.append(note(t('此操作会改写本地历史。已共享的提交请使用 Revert。'), 'caution'))
     const count = el('strong')
     const excluded = note('', 'caution')
     function update() {
@@ -110,9 +114,9 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
       const hidden = [...included].filter(file => !matchesFilter(file.path)).length
       excluded.hidden = !hidden
       excluded.textContent = hidden ? t('本次提交包含筛选隐藏的 {0} 个文件', hidden) : ''
-      $('ok').disabled = !included.size || !message.value.trim()
+      $('ok').disabled = (!amend && !included.size) || !message.value.trim()
     }
-    box.append(note(context(s)), count, note(files.some(f => f.partial)
+    box.append(note(context(s)), count, note(amend && !files.length ? t('未勾选文件，仅修改提交信息。') : files.some(f => f.partial)
       ? t('部分选择的文件只提交勾选的改动。展开文件核对提交内容。')
       : index ? t('仅提交下列勾选的暂存版本，保留未暂存编辑和其他暂存项。')
       : t('按磁盘上的完整文件提交。展开文件查看差异。')))
@@ -134,12 +138,18 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     update()
   }
 
+  function stagingLayer(file, layer) {
+    if (!file.regular || file.system || (file.reason && !file.mixed) ||
+        !['.M', 'M.', 'A.', 'AM', 'MM', '??'].includes(file.status)) return
+    return layer === 'index' || file.status.endsWith('.') ? 'index' : 'work'
+  }
+
   function lineTools(file, initialLayer, hunk) {
     const choices = field('lineLayer', t('选择差异'), 'select')
     if (['.M', 'MM', 'AM', '??'].includes(file.status)) choices.add(new Option(t('暂存所选行'), 'work'))
     if (['M.', 'MM', 'A.', 'AM'].includes(file.status)) choices.add(new Option(t('取消暂存所选行'), 'index'))
-    if (file.status === '.M' && getState().head) choices.add(new Option(t('备份并回滚所选行'), 'rollback'))
-    if (['.M', '??'].includes(file.status)) choices.add(new Option(t('提交所选行'), 'commit'))
+    if (file.status === '.M' && getState().head) choices.add(new Option(t('回滚所选行'), 'rollback'))
+    if (!$('amendQuick').checked && ['.M', '??'].includes(file.status)) choices.add(new Option(t('提交所选行'), 'commit'))
     if (initialLayer) choices.value = initialLayer
     const message = field('lineMessage', t('提交信息'), 'textarea')
     message.value = $('message').value
@@ -157,8 +167,8 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     })
     const body = el('div', 'pick-lines scroll')
     const count = el('span', 'hint')
-    box.append(note(file.path, 'target'), choices,
-      note(t('替换一行时请同时勾选删除行和新增行。完成后使用「提交暂存版本」。')), body, count, hint, message)
+    const instructions = note('')
+    box.append(note(file.path, 'target'), choices, instructions, body, count, hint, message)
     let seq = 0
     message.oninput = update
     function update() {
@@ -171,7 +181,10 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
       hunk = null
       const token = ++seq
       $('ok').querySelector('span').textContent = choices.selectedOptions[0].text
-      $('ok').className = choices.value === 'rollback' ? 'danger' : 'primary'
+      const rollback = choices.value === 'rollback'
+      $('ok').className = rollback ? 'danger' : 'primary'
+      instructions.textContent = rollback ? t('替换一行时请同时勾选删除行和新增行。此操作无法撤销。')
+        : t('替换一行时请同时勾选删除行和新增行。完成后使用「提交暂存版本」。')
       rows.clear()
       update()
       body.textContent = t('正在读取差异…')
@@ -233,66 +246,36 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
       select.value = layer
       select.onchange = () => reload(select.value)
       header.append(select)
+      if (layer === 'all') return
     }
-    if (file.regular && !file.system && (!file.reason || file.mixed) &&
-        ['.M', 'M.', 'A.', 'AM', 'MM', '??'].includes(file.status)) {
-      const singleLayer = layer === 'all' ? (file.status.endsWith('.') ? 'index' : 'work') : layer
-      const node = toolButton(t('按块或按行暂存'), 'listPlus', () => lineTools(file, singleLayer))
-      node.id = 'lineTools'
-      setWriteAccess(node)
-      header.append(node)
-      if (file.dual && layer === 'all') return
-      return hunk => {
-        const undo = singleLayer === 'index'
-        const action = toolButton(t(undo ? '取消暂存此块…' : '暂存此块…'), undo ? 'undo' : 'plus',
-          () => lineTools(file, singleLayer, hunk))
-        action.className = 'hunk-action'
-        setWriteAccess(action)
-        return action
-      }
+    const singleLayer = stagingLayer(file, layer)
+    if (!singleLayer) return
+    const undo = singleLayer === 'index'
+    return hunk => {
+      const action = toolButton(t(undo ? '取消暂存此块…' : '暂存此块…'), undo ? 'undo' : 'plus',
+        () => lineTools(file, singleLayer, hunk))
+      action.className = 'hunk-action'
+      setWriteAccess(action)
+      return action
     }
   }
 
-  function commitOptions() {
-    const s = getState()
-    const box = page(t('最近一次提交'), null)
-    box.append(note(context(s)), note(t('仅用于未共享的提交。保护检查依据本地远端引用，操作前请先抓取。'), 'caution'),
-      action('amend', t('修订上次提交 · Amend'), () => rewrite(true), 'edit'),
-      action('undoCommit', t('撤销最近提交并保留改动'), () => rewrite(false), 'undo'))
+  function originalFiles(hash, detail) {
+    return fileList(detail.files, f => api('diff', { hash, path: f.path }))
   }
 
-  async function rewrite(amend) {
+  async function undoCommit() {
     const s = getState()
-    const title = amend ? t('修订上次提交 · Amend') : t('撤销最近提交并保留改动')
-    const fieldMessage = field('amendMessage', t('提交信息'), 'textarea')
-    fieldMessage.maxLength = 10000
-    const files = selectedFiles()
-    const box = page(title, title, () => {
-      if (amend) perform('amend', { message: fieldMessage.value, files: describe(files), confirmed: true }, '正在提交…')
-      else perform('undo', { confirmed: true }, '正在撤销…')
-    }, true)
+    const title = t('撤销最近提交并保留改动')
+    const box = page(title, title, () => perform('undo', { confirmed: true }, '正在撤销…'), true)
     $('ok').disabled = true
     box.append(note(context(s)), note(t('此操作会改写本地历史。已共享的提交请使用 Revert。'), 'caution'))
     try {
       const detail = await api('detail', { hash: s.head })
-      if (!box.isConnected) return
-      box.append(note(t('原提交 · {0} 个文件', detail.files.length)),
-        fileList(detail.files, f => api('diff', { hash: s.head, path: f.path })))
-      if (amend) {
-        const retry = failedReview('amend')
-        fieldMessage.value = retry?.head === s.head ? retry.message : detail.message
-        box.append(note(files.some(f => f.partial) ? t('部分选择的文件只提交勾选的改动。展开文件核对提交内容。')
-          : files.length ? t('同时补交以下勾选文件的完整内容：') : t('未勾选文件，仅修改提交信息。')))
-        const hidden = files.filter(file => !matchesFilter(file.path)).length
-        if (hidden) box.append(note(t('本次提交包含筛选隐藏的 {0} 个文件', hidden), 'caution'))
-        if (files.length) box.append(fileList(files, f => api('diff', { path: f.path })))
-        box.append(fieldMessage)
-        fieldMessage.oninput = () => { $('ok').disabled = !fieldMessage.value.trim() }
-        fieldMessage.oninput()
-      } else {
-        box.append(note(detail.message, 'target'), note(t('分支回到第一父提交，磁盘内容不变，撤销的改动保留在暂存区。')))
-        $('ok').disabled = detail.range[0] === '--root'
-      }
+      if (!box.isConnected || s !== getState()) return
+      box.append(note(t('原提交 · {0} 个文件', detail.files.length)), originalFiles(s.head, detail),
+        note(detail.message, 'target'), note(t('分支回到第一父提交，磁盘内容不变，撤销的改动保留在暂存区。')))
+      $('ok').disabled = detail.range[0] === '--root'
     } catch (err) { box.append(note(localMessage(err.message), 'danger')) }
   }
 
@@ -333,31 +316,79 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     return summary
   }
 
+  const pushHints = {
+    pending: '点击查看推送预览',
+    checking: '正在检查远端…',
+    ready: '推送预览已就绪，点击查看',
+    failed: '推送未完成，点击查看详情',
+    rejected: '推送被拒绝，点击查看详情',
+    pushing: '正在推送至 {0}…',
+    success: '已推送至 {0}'
+  }
+
+  function isDefaultPush(s, { ref, remote, target }) {
+    return (!ref || ref === 'refs/heads/' + s.branch) && (!target || (remote === s.pushRemote && target === s.pushTarget))
+  }
+
+  function savedPush(s) {
+    const key = draftKey(s)
+    const pending = pushes.get(key)
+    if (!pending) return {}
+    const { ref, remote, target, revision, oid } = pending
+    const chosen = ref && s.refs.find(r => r.ref === ref)
+    const synced = pending.status === 'ready' && pending.pushAhead > 0 && s.pushAhead === 0 && isDefaultPush(s, pending)
+    if (synced || (ref && !chosen) || (remote && !s.remotes.some(r => r.name === remote))) {
+      pushes.delete(key)
+      return {}
+    }
+    if (revision && (revision !== s.revision || oid !== (chosen?.oid ?? s.head))) {
+      return { chosen, pending: { status: 'pending', ref, remote, target } }
+    }
+    return { chosen, pending }
+  }
+
   function showPush() {
     const s = getState()
-    const pending = pushes.get(draftKey(s))
-    $('followUps').hidden = $('dismissPush').hidden = $('resumePush').hidden = !pending
-    $('resumePush').disabled = locked()
-    $('resumePush').textContent = pending?.loading ? t('正在检查远端…') : t('继续推送')
-    $('retryUpdate').hidden = !(pending?.rejected && (!pending.ref || pending.ref === 'refs/heads/' + s.branch) && pending.remote === s.remote &&
-      pending.target === s.target && s.upstream)
-    $('retryUpdate').disabled = $('update').disabled
+    if (!s) return
+    const node = $('push')
+    const { chosen, pending = {} } = savedPush(s)
+    const status = node.disabled && pending.status !== 'pushing' ? undefined
+      : pending.status || (s.pushAhead > 0 ? 'pending' : undefined)
+    if (node.dataset.state !== status) {
+      if (status) node.dataset.state = status
+      else delete node.dataset.state
+      node.replaceChildren(icon(status === 'success' ? 'check' : 'upload'))
+    }
+    if (!status) {
+      if (!node.disabled) setTip(node, t(node.dataset.hint))
+      return
+    }
+    if (status === 'pending' && s.pushAhead > 0 && isDefaultPush(s, pending)) {
+      setTip(node, t('有 {0} 个提交待推送', s.pushAhead) + ' · ' + s.pushRemote + '/' + s.pushTarget)
+      return
+    }
+    const branch = chosen?.name || s.branch
+    const route = pending.target ? ' · ' + branch + ' → ' + pending.remote + '/' + pending.target : ''
+    const count = pending.count ? ' · ' + t('有 {0} 个提交待推送', pending.count) : ''
+    setTip(node, t(pushHints[status], pending.destination) + count + route)
   }
 
   function rememberPush(s, value) {
     const key = draftKey(s)
     if (value) pushes.set(key, value)
     else pushes.delete(key)
+    if (value?.status === 'success') window.setTimeout(() => {
+      if (pushes.get(key) === value) rememberPush(s, null)
+    }, 2000)
     showPush()
   }
 
-  function resumePush(auto = false) {
+  function resumePush() {
     const state = getState()
-    const pending = pushes.get(draftKey(state))
-    if (!pending || locked()) return
-    const chosen = pending.ref && state.refs.find(r => r.ref === pending.ref)
-    if (pending.ref && !chosen) return rememberPush(state, null)
-    pushDialog(chosen, pending, auto)
+    if (locked()) return
+    const { chosen, pending } = savedPush(state)
+    if (!pending || pending.status === 'success') return pushDialog()
+    pushDialog({ chosen, previous: pending })
   }
 
   function floating() {
@@ -369,85 +400,103 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     dialog.classList.add('floating')
   }
 
-  function pushDialog(chosen, previous, auto = false) {
+  function pushDialog({ chosen, previous } = {}) {
     const state = getState()
     const source = chosen ? { ref: chosen.ref, oid: chosen.oid } : {}
     const s = chosen ? { ...state, ...chosen.pushDefaults, branch: chosen.name, head: chosen.oid,
-      upstream: chosen.upstream.replace(/^refs\/(heads|remotes)\//, ''),
       gone: !!chosen.upstream && !state.refs.some(r => r.ref === chosen.upstream) } : state
-    const list = field('pushRemote', t('推送远端'), 'select')
-    const target = field('pushTarget', t('目标分支'), 'input')
-    const address = el('code', 'hint truncate')
-    const route = el('span', 'target truncate')
-    const preview = el('div', 'push-preview')
-    let plan, seq = 0
+    const remote = previous?.remote ?? s.pushRemote
+    const hasRemote = s.remotes.some(r => r.name === remote)
+    const label = el('code', 'truncate', remote || '—')
+    label.id = 'pushRemote'
+    label.title = t('推送远端') + ' · ' + label.textContent
+    const target = field('pushTarget', t('目标分支'))
+    target.value = previous?.target ?? s.pushTarget
+    target.disabled = !hasRemote
+    const preview = el('div', 'push-preview scroll')
+    let plan, timer, seq = 0
     const box = page(t('推送分支'), t('确认推送'), () => perform('push', plan, '正在推送至 {0}…'))
     box.classList.add('push-page')
-    if (!s.remotes.some(r => r.name === s.pushRemote)) list.add(new Option(t('请选择有效远端'), ''))
-    for (const r of s.remotes) list.add(new Option(r.name, r.name))
-    list.value = previous?.remote ?? s.pushRemote
-    target.value = previous?.target ?? s.pushTarget
-    let cached = previous?.revision === state.revision && previous?.oid === s.head ? previous.promise : null
-    const inspect = action('checkPush', t('检查远端并预览推送'), async () => {
-      const token = ++seq
-      const remote = list.value, branch = target.value.trim()
-      inspect.disabled = $('ok').disabled = true
-      floating()
-      route.hidden = false
-      preview.textContent = t('可关闭窗口，稍后点击「继续推送」查看结果。')
-      const promise = cached || run(state, 'pushPreview', { ...source, remote, target: branch }, '正在检查远端…')
-      cached = null
-      const pending = { ref: source.ref, oid: s.head, remote, target: branch, revision: state.revision, promise, loading: true }
-      rememberPush(state, pending)
+    floating()
+
+    function current(token) {
+      return token === seq && box.isConnected && $('dialog').open && getState() === state
+    }
+
+    function showError(pending) {
+      const actions = el('div', 'row')
+      actions.append(action('retryPush', t('重试'), () => reset(), 'refresh'))
+      if (pending.status === 'rejected' && s.branch === state.branch && state.upstream &&
+          remote === state.remote && pending.target === state.target) {
+        const update = action('retryUpdate', t('更新后重新预览'), () => updateDialog(true), 'download')
+        update.disabled = $('update').disabled
+        actions.append(update)
+      }
+      preview.replaceChildren(note(localMessage(pending.error), 'danger'), actions)
+    }
+
+    async function inspect(token, cached) {
+      if (!current(token)) return
+      if (cached?.error) return showError(cached)
+      const branch = target.value.trim()
+      preview.textContent = t('正在检查远端…') + ' ' + t('可关闭窗口，稍后点击工具栏的「推送」查看结果。')
+      const pending = cached || {
+        ref: source.ref, oid: s.head, remote, target: branch, revision: state.revision, status: 'checking',
+        pushAhead: state.pushAhead,
+        promise: run(state, 'pushPreview', { ...source, remote, target: branch }, '正在检查远端…')
+      }
+      if (!cached) rememberPush(state, pending)
       try {
-        const result = await promise
-        if (!box.isConnected || token !== seq || getState() !== state) return
+        const result = await pending.promise
+        const ready = result.commits.length > 0 && s.head === result.tip
+        if (ready) {
+          pending.status = 'ready'
+          pending.count = result.count
+        } else if (pushes.get(draftKey(state)) === pending) {
+          pushes.delete(draftKey(state))
+          if (result.tip === state.head && !result.commits.length && isDefaultPush(state, pending)) state.pushAhead = 0
+        }
+        if (!current(token)) return
         plan = { ...source, remote, target: branch, base: result.base, reviewId: result.reviewId, confirmed: true }
         preview.replaceChildren()
         if (!result.base) preview.append(note(t('远端不存在该分支，将新建分支。下方列出完整可达历史。'), 'caution'))
         if (!result.commits.length) preview.append(note(t('没有待推送的提交')))
         else {
-          preview.append(pushReview(api, result, route.textContent, s.name, rangeHistory))
-          route.hidden = true
+          const route = s.branch + ' → ' + remote + '/' + branch
+          preview.append(pushReview(api, result, route, s.name, rangeHistory))
         }
-        $('ok').disabled = !result.commits.length || s.head !== result.tip
+        $('ok').disabled = !ready
       } catch (err) {
-        pending.rejected = /目标包含本地没有的提交|non-fast-forward|fetch first/i.test(err.message)
+        pending.status = /目标包含本地没有的提交|non-fast-forward|fetch first/i.test(err.message) ? 'rejected' : 'failed'
+        pending.error = err.message
         delete pending.promise
-        if (token === seq) preview.replaceChildren(note(localMessage(err.message), 'danger'))
+        if (current(token)) showError(pending)
       } finally {
-        pending.loading = false
         showPush()
-        if (token === seq) inspect.disabled = false
       }
-    }, 'cloud')
-    function reset() {
-      seq++
+    }
+
+    function reset({ typing, composing, cached } = {}) {
+      const token = ++seq
+      window.clearTimeout(timer)
       plan = null
       $('ok').disabled = true
-      inspect.disabled = !list.value || !target.value.trim()
       preview.replaceChildren()
-      route.hidden = false
-      route.title = route.textContent = s.branch + ' → ' + list.value + '/' + target.value.trim()
-      address.title = address.textContent = s.remotes.find(r => r.name === list.value)?.target || t('未找到可推送的远端')
+      if (!hasRemote || !target.value.trim() || composing) return
+      if (typing) timer = window.setTimeout(() => inspect(token), 300)
+      else inspect(token, cached)
     }
-    list.onchange = () => {
-      target.value = list.value === s.pushRemote ? s.pushTarget : s.branch
-      reset()
-    }
-    target.oninput = reset
     const fields = el('div', 'row tool-fields')
-    fields.append(list, target, inspect)
-    const info = el('details')
-    const heading = el('summary')
-    heading.append(icon('right'), route, address)
-    info.append(heading, note(context(s)), note(s.upstream
-      ? t('拉取上游：{0}。推送目标可单独选择。', s.upstream) : t('首次推送将建立上游跟踪关系。')))
-    box.append(fields, info)
+    fields.append(icon('branch'), label, el('span', 'hint', ':'), pushTargetField(target, s.refs, remote, reset))
+    box.append(fields)
+    if (!hasRemote) box.append(note(t('请在 Git 中设置 branch.{0}.pushRemote 后刷新。', s.branch), 'caution'))
     if (s.gone) box.append(note(t('上游引用缺失，请先抓取核对。'), 'caution'))
-    box.append(preview, note(t('将推送该分支所有未同步的提交，不包含工作区变更。')))
-    reset()
-    if (cached || auto) inspect.click()
+    box.append(preview)
+    $('back').before(action('dismissPush', t('放弃预览'), () => {
+      rememberPush(state, null)
+      $('dialog').close()
+    }, 'close'))
+    reset({ cached: previous?.promise || previous?.error ? previous : null })
   }
 
   function compareBranch(chosen) {
@@ -614,29 +663,81 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
       action('trackBranch', t('修改跟踪关系'), track, 'branch'), del)
   }
 
+  function commitLabel(commit) {
+    return commit.hash.slice(0, 12) + ' · ' + commit.subject
+  }
+
+  function createTag(commit) {
+    const s = getState()
+    const name = field('tagName', t('标签名'))
+    const box = page(t('新建标签…'), t('创建本地标签'), () =>
+      perform('createTag', { hash: commit.hash, name: name.value.trim(), confirmed: true }, '正在创建标签…'))
+    box.append(note(context(s)), note(commitLabel(commit), 'target'), name, note(t('只创建本地轻量标签，不推送。')))
+    name.oninput = () => {
+      const value = name.value.trim()
+      $('ok').disabled = !value || value.startsWith('-') || s.refs.some(r => r.ref === 'refs/tags/' + value)
+    }
+    name.oninput()
+    name.focus()
+  }
+
+  async function resetSoft(commit) {
+    const s = getState()
+    const box = page(t('软重置到此提交…'), t('确认软重置'), () =>
+      perform('resetSoft', { hash: commit.hash, confirmed: true }, '正在撤销…'), true)
+    $('ok').disabled = true
+    box.append(note(context(s)), note(commitLabel(commit), 'target'),
+      note(t('将撤回下列提交，文件留在磁盘，改动保留在暂存区。仅限未共享的提交。'), 'caution'))
+    const status = note(t('正在加载…'))
+    box.append(status)
+    try {
+      const result = await api('resetPreview', { hash: commit.hash, revision: s.revision })
+      if (!box.isConnected || getState() !== s) return
+      status.replaceWith(rangeView(result))
+      if (s.files.some(f => !f.system || f.status !== '??')) box.append(note(t('请先提交或收起本地变更。'), 'danger'))
+      else $('ok').disabled = !result.count || locked()
+    } catch (err) { status.replaceWith(note(localMessage(err.message), 'danger')) }
+  }
+
+  async function revertCommit(commit, cached) {
+    const s = getState()
+    const title = t('反向提交 · Revert')
+    const box = page(title, title, () =>
+      perform('revert', { hash: commit.hash, confirmed: true }, '正在应用变更…'), true)
+    $('ok').disabled = true
+    box.append(note(context(s)), note(commitLabel(commit), 'target'), note(t('创建反向提交，不改写已有历史。'), 'caution'))
+    if (commit.parents.length > 1) box.append(note(t('与第一父提交比较')))
+    const status = note(t('正在加载…'))
+    box.append(status)
+    try {
+      const detail = cached?.range?.[1] === commit.hash ? cached : await api('detail', { hash: commit.hash })
+      if (!box.isConnected || getState() !== s) return
+      if (!detail.files.length) return status.replaceWith(note(t('此提交没有文件变化'), 'caution'))
+      status.replaceWith(originalFiles(commit.hash, detail))
+      if (s.files.some(f => !f.system || f.status !== '??')) box.append(note(t('请先提交或收起本地变更。'), 'danger'))
+      else $('ok').disabled = locked()
+    } catch (err) { status.replaceWith(note(localMessage(err.message), 'danger')) }
+  }
+
   function historyActions(commit, detail, path) {
     const s = getState()
     const box = page(t('历史操作'), null)
-    const label = commit.hash.slice(0, 12) + ' · ' + commit.subject
+    const label = commitLabel(commit)
     const pick = action('cherryPick', t('挑选提交 · Cherry-pick'), () => pickCommits([commit], detail), 'cherry')
-    pick.disabled = !s.head || !s.branch || !detail.files.length
-    box.append(note(label, 'target'), pick)
-    function add(op, title, glyph, hint) {
-      const node = action(op, title, () => {
-        const form = page(title, title, () => perform(op, { hash: commit.hash, path, confirmed: true },
-          '正在应用变更…'), true)
-        form.append(note(context(s)), note(label, 'target'), note(hint, 'caution'))
-        if (commit.parents.length > 1) form.append(note(t('与第一父提交比较')))
-        if (op === 'restoreFile') form.append(note(path, 'target'))
-        else form.append(fileList(detail.files, f => api('diff', { hash: commit.hash, path: f.path })))
-      }, glyph)
-      node.disabled = !s.head || !detail.files.length || (op === 'restoreFile' ? !path : !s.branch)
-      box.append(node)
-    }
-    add('revert', t('反向提交 · Revert'), 'undo', t('创建反向提交，不改写已有历史。'))
-    const deleted = detail.files.find(f => f.path === path)?.status === 'D'
-    add('restoreFile', t('恢复所选文件'), 'restore', deleted
-      ? t('恢复删除前的文件到工作区，未暂存。') : t('恢复此版本到工作区，不覆盖未提交的修改。'))
+    const revert = action('revert', t('反向提交 · Revert'), () => revertCommit(commit, detail), 'undo')
+    pick.disabled = revert.disabled = !s.head || !s.branch || !detail.files.length
+    const file = detail.files.find(f => f.path === path)
+    const title = t('恢复所选文件')
+    const restore = action('restoreFile', title, () => {
+      const form = page(title, title, () => perform('restoreFile', { hash: commit.hash, path, confirmed: true },
+        '正在应用变更…'), true)
+      form.append(note(context(s)), note(label, 'target'), note(file.status === 'D'
+        ? t('恢复删除前的文件到工作区，未暂存。') : t('恢复此版本到工作区，不覆盖未提交的修改。'), 'caution'))
+      if (commit.parents.length > 1) form.append(note(t('与第一父提交比较')))
+      form.append(note(path, 'target'))
+    }, 'restore')
+    restore.disabled = !s.head || !file
+    box.append(note(label, 'target'), pick, revert, restore)
     if (path) box.append(note(path))
   }
 
@@ -672,12 +773,8 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
   function resolveConflicts(s, files) {
     const select = field('conflictPath', t('冲突文件'), 'select')
     for (const f of files) select.add(new Option(f.path, f.path))
-    const result = field('mergedText', t('合并结果'), 'textarea')
-    result.spellcheck = false
-    result.rows = 9
-    const choice = field('resolution', t('解决方式'), 'select')
     const body = el('div')
-    let seq = 0, panes
+    let seq = 0, result, choice, panes
     const box = page(t('解决冲突'), t('应用并暂存'), () => {
       const text = choice.value !== 'edit' ? undefined :
         (panes.work.includes('\r\n') && !/(^|[^\r])\n/.test(panes.work) ? result.value.replaceAll('\n', '\r\n') : result.value)
@@ -687,36 +784,66 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     box.append(note(context(s)), select, body)
     select.onchange = async () => {
       const token = ++seq
+      const path = select.value
       $('ok').disabled = true
       body.textContent = t('正在读取差异…')
       try {
-        const data = await api('conflict', { revision: s.revision, token: s.operationToken, path: select.value })
-        if (token !== seq || !box.isConnected) return
+        const data = await api('conflict', { revision: s.revision, token: s.operationToken, path })
+        if (token !== seq || !box.isConnected || getState() !== s) return
         panes = data
-        body.replaceChildren()
-        choice.replaceChildren(new Option(t('解决方式'), ''))
-        const grid = el('div', 'conflict-grid')
         const rebasing = s.operation === 'rebase-merge'
         const ours = rebasing ? t('新基线及已重放提交') : t('当前版本')
         const theirs = rebasing ? t('正在重放的提交') : t('传入版本')
-        for (const [key, name] of [['base', t('共同基线')], ['ours', ours], ['theirs', theirs]]) {
-          const pane = el('section')
-          const content = data[key] === null ? t('已删除或不存在') : data.binary ? t('二进制文件') : data[key]
-          pane.append(el('strong', '', name), el('pre', 'review-patch scroll', content))
-          grid.append(pane)
-          if (key !== 'base') choice.add(new Option(name + (data[key] === null ? ' · ' + t('删除') : ''), key))
+        const draft = JSON.stringify([s.root, s.head, path, files.find(f => f.path === path).stamp])
+        const editable = !data.binary && data.work !== null
+        const content = key => data[key] === null ? t('已删除或不存在') : data.binary ? t('二进制文件') : data[key]
+        const grid = el('div', 'conflict-grid')
+        function pane(name, node) {
+          const section = el('section')
+          const header = el('div', 'row')
+          header.append(el('strong', 'grow', name))
+          section.append(header, node)
+          grid.append(section)
+          return header
         }
-        if (!data.binary && data.work !== null) choice.add(new Option(t('手动编辑合并结果'), 'edit'))
-        const draft = JSON.stringify([s.root, s.head, select.value, files.find(f => f.path === select.value).stamp])
-        result.value = conflictDrafts.get(draft) ?? data.work ?? ''
-        if (conflictDrafts.has(draft)) choice.value = 'edit'
-        const tools = mergeControls(result, ours, theirs, () => conflictDrafts.set(draft, result.value))
+        const left = el('pre', 'review-patch scroll', content('ours'))
+        const right = el('pre', 'review-patch scroll', content('theirs'))
+        result = field('mergedText', t('合并结果'), 'textarea')
+        result.spellcheck = false
+        result.wrap = 'off'
+        const leftBar = pane(ours, left)
+        const center = pane(t('合并结果'), result)
+        const rightBar = pane(theirs, right)
+        const base = el('details')
+        const heading = el('summary')
+        heading.append(icon('right'), el('span', '', t('共同基线')))
+        base.append(heading, el('pre', 'review-patch scroll', content('base')))
+        choice = field('resolution', t('解决方式'), 'select')
+        if (!editable || data.ours === null || data.theirs === null) choice.add(new Option(t('解决方式'), ''))
+        if (editable) choice.add(new Option(t('手动编辑合并结果'), 'edit'))
+        for (const [key, name] of [['ours', ours], ['theirs', theirs]]) {
+          choice.add(new Option(t('采用整份：{0}', name) + (data[key] === null ? ' · ' + t('删除') : ''), key))
+        }
+        if (editable && conflictDrafts.has(draft)) choice.value = 'edit'
+        body.replaceChildren(choice, grid, base, note(t('手动编辑按文件保留到面板关闭。应用会替换文件并暂存。'), 'hint'))
+        function update() {
+          $('ok').disabled = !choice.value || (choice.value === 'edit' && hasConflictMarkers(result.value))
+        }
         choice.onchange = () => {
-          tools.hidden = result.hidden = choice.value !== 'edit'
-          $('ok').disabled = !choice.value
+          const editing = choice.value === 'edit'
+          result.readOnly = !editing
+          result.value = editing ? conflictDrafts.get(draft) ?? data.work : choice.value ? content(choice.value) : t('请选择解决方式。')
+          controls.refresh(editing)
+          update()
         }
+        const controls = mergeControls(result, left, right, () => {
+          conflictDrafts.set(draft, result.value)
+          update()
+        })
+        leftBar.append(controls.acceptLeft)
+        rightBar.append(controls.acceptRight)
+        center.append(controls.navigation)
         choice.onchange()
-        body.append(grid, choice, tools, result, note(t('手动编辑按文件保留到面板关闭。应用会替换文件并暂存。'), 'caution'))
       } catch (err) {
         if (token === seq) body.textContent = localMessage(err.message)
       }
@@ -750,22 +877,14 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     for (const [key, title] of [['ff', t('快进更新')], ['merge', t('确认合并')], ['rebase', t('确认变基')]]) {
       mode.add(new Option(title, key))
     }
-    const key = 'update.' + s.root
-    const last = preference(key)
-    if (['merge', 'rebase'].includes(last)) mode.value = last
-    const remember = el('input')
-    remember.type = 'checkbox'
-    remember.checked = !!last
-    const label = el('label', 'choice')
-    label.append(remember, t('记住此仓库的更新方式'))
+    mode.value = preference('update', undefined, s) || 'ff'
     const options = el('div')
     const data = { confirmed: true, strategy: 'prompt' }
     const box = page(t('更新当前分支'), t('快进更新'), () => {
-      preference(key, remember.checked ? mode.value : '')
       perform('update', { ...data, mode: mode.value }, '正在更新…', retryPush)
     })
     box.append(note(s.upstream + ' → ' + s.branch, 'target'), note(t('只抓取上游远端。抓取全部远端请用「抓取」。')),
-      mode, label, options)
+      mode, options)
     mode.onchange = () => {
       delete data.save
       $('ok').disabled = false
@@ -780,6 +899,7 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
       }
     }
     mode.onchange()
+    mode.focus()
   }
 
   async function treeDialog() {
@@ -905,13 +1025,8 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
   }
 
   $('trees').onclick = treeDialog
-  $('amendQuick').onclick = () => rewrite(true)
   $('recentMessages').onclick = recentMessages
-  $('dismissPush').onclick = () => rememberPush(getState(), null)
-  $('resumePush').onclick = () => resumePush()
-  $('retryUpdate').onclick = () => updateDialog(true)
-  $('commitOptions').onclick = commitOptions
-  $('commitIndex').onclick = () => review(false, true)
-  return { review, pushDialog, compareBranch, compareWorktree, branchDialog, manageBranch, historyActions,
-    attachDiff, stagedFiles, warning, showPush, rememberPush, resumePush, updateDialog, compareCommits, pickCommits }
+  $('commitIndex').onclick = () => review(false, 'commitIndex')
+  return { review, originalFiles, undoCommit, revertCommit, createTag, resetSoft, pushDialog, compareBranch, compareWorktree, branchDialog, manageBranch, historyActions,
+    attachDiff, stagingLayer, lineTools, stagedFiles, warning, showPush, rememberPush, resumePush, updateDialog, compareCommits, pickCommits }
 }

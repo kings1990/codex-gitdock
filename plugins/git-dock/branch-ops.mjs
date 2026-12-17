@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { checkSystemPaths, isSystemFile } from './changes.mjs'
 import { check, descriptors, diffFlags, hashPattern, split0, stale, validPath } from './git-utils.mjs'
 
-export const branchWrites = ['create', 'worktree', 'updateBranch', 'checkoutUpdate',
+export const branchWrites = ['create', 'createTag', 'worktree', 'updateBranch', 'checkoutUpdate',
   'checkoutRebase', 'rebase', 'pullRebase', 'pullMerge']
 
 export function selectedBranch(s, { ref, oid }) {
@@ -83,9 +83,26 @@ export async function checkUnused(repo, branch) {
   }
 }
 
+export async function historyCommit(repo, s, hash) {
+  check(typeof hash === 'string' && hashPattern.test(hash) && hash.length === s.head.length &&
+    (await repo.git(['cat-file', '-t', hash])).trim() === 'commit', '提交 ID 无效')
+  return hash
+}
+
 async function create(repo, s, op, data) {
   const { name, folder } = data
-  const oid = data.ref === undefined ? s.head : selectedBranch(s, data).oid
+  let oid
+  if (data.hash !== undefined || op === 'createTag') {
+    check(op !== 'worktree' && data.ref === undefined && !data.track && data.confirmed === true, stale)
+    oid = await historyCommit(repo, s, data.hash)
+  } else oid = data.ref === undefined ? s.head : selectedBranch(s, data).oid
+  if (op === 'createTag') {
+    check(typeof name === 'string' && name && !name.startsWith('-') && !name.includes('\0') &&
+      !s.refs.some(r => r.ref === 'refs/tags/' + name), '标签名无效或已存在')
+    await repo.git(['check-ref-format', 'refs/tags/' + name])
+    await repo.git(['tag', '--no-sign', '--', name, oid])
+    return { notice: '已创建本地标签' }
+  }
   check(oid, '请完成首次提交后再创建分支')
   check(typeof name === 'string' && name && !name.startsWith('-') && !name.includes('\0') &&
     !s.refs.some(r => r.ref === 'refs/heads/' + name), '分支名无效')
@@ -219,7 +236,7 @@ export async function rebase(repo, s, branch, data, checkout) {
 
 export async function branchWrite(repo, s, op, data) {
   if (op !== 'create') check(data.confirmed === true, '请先确认操作。')
-  if (op === 'create' || op === 'worktree') return create(repo, s, op, data)
+  if (op === 'create' || op === 'worktree' || op === 'createTag') return create(repo, s, op, data)
   const branch = selectedBranch(s, data)
   if (op === 'updateBranch' || op === 'checkoutUpdate') return updateOther(repo, s, branch, data, op === 'checkoutUpdate')
   check(s.branch && s.head, '请先切换到已有提交的本地分支')

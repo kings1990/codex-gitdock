@@ -10,16 +10,17 @@ import { promisify } from 'node:util'
 import { checkSystemPaths, editList, ignored, isSystemFile, organize, selection } from './changes.mjs'
 import { park, preview, removeShelf, restore, saved, staged, stashProblem } from './saved.mjs'
 import { check, descriptors, diffFlags, fileInput, hashPattern, pathspec, split0, stale, validPath } from './git-utils.mjs'
-import { compare, deleteRemote, push, pushDefaults, pushPreview, rangeDiff, rangeLog } from './sync.mjs'
+import { compare, deleteRemote, outgoingCount, push, pushDefaults, pushPreview, rangeDiff, rangeLog } from './sync.mjs'
 import { branchWrite, branchWrites, compareWorktree, rebase, selectedBranch } from './branch-ops.mjs'
 import { stageLines, workingDiff } from './partial.mjs'
 import { editFile, saveFile } from './editing.mjs'
 import { commit } from './commit.mjs'
-import { branchAction, conflict, conflictAction, historyAction, mayRewrite, pickMany } from './actions.mjs'
+import { generateCommitMessage } from './commit-message.mjs'
+import { branchAction, conflict, conflictAction, historyAction, mayRewrite, pickMany, resetRange } from './actions.mjs'
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const runFile = promisify(execFile)
-const writes = new Set(['commit', 'commitIndex', 'amend', 'undo', 'stageLines', 'commitLines', 'rollbackLines', 'removeWorktree', 'cherryPickMany', 'cherryPick', 'revert', 'restoreFile',
+const writes = new Set(['commit', 'commitIndex', 'amend', 'undo', 'resetSoft', 'stageLines', 'commitLines', 'rollbackLines', 'removeWorktree', 'cherryPickMany', 'cherryPick', 'revert', 'restoreFile',
   'renameBranch', 'deleteBranch', 'trackBranch', 'saveFile', 'resolve', 'continueOperation', 'abortOperation',
   ...branchWrites, 'deleteRemote', 'fetch', 'switch', 'merge', 'update', 'push', 'list', 'addToVcs', 'unstage', 'deleteFiles',
   'shelve', 'rollback', 'stash', 'restore', 'removeShelf'])
@@ -89,7 +90,8 @@ function environment() {
   return env
 }
 
-function git(cwd, args, { input, allow = [], network = false, preview = false, binary = false, indexFile, hookEnv } = {}) {
+function git(cwd, args, { input, allow = [], network = false, preview = false, binary = false, indexFile, hookEnv,
+  maxBuffer = preview ? 1024 * 1024 : 32 * 1024 * 1024 } = {}) {
   const env = environment()
   const command = trackCommand(args)
   if (indexFile) env.GIT_INDEX_FILE = indexFile
@@ -98,8 +100,7 @@ function git(cwd, args, { input, allow = [], network = false, preview = false, b
     const child = execFile('git', [
       '--no-pager', '--literal-pathspecs', '-c', 'core.quotePath=false', '-c', 'color.ui=false',
       '-c', 'log.showSignature=false', ...args
-    ], { cwd, env, windowsHide: true, encoding: binary ? 'buffer' : 'utf8', timeout: network ? 120000 : 45000,
-      maxBuffer: preview ? 1024 * 1024 : 32 * 1024 * 1024 },
+    ], { cwd, env, windowsHide: true, encoding: binary ? 'buffer' : 'utf8', timeout: network ? 120000 : 45000, maxBuffer },
     (error, stdout, stderr) => {
       const stopped = command?.end(error?.code ?? 0)
       if (stopped) return reject(stopped)
@@ -290,8 +291,9 @@ export class Repository {
     const revision = digest([this.root, this.dir, s.head, s.branch, s.upstream, remote, target, remotes, lists, defaults, gone])
     const operation = ['rebase-merge', 'rebase-apply', 'sequencer', 'BISECT_START',
       'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'].find(f => existsSync(join(this.dir, f)))
-    const [recent] = await Promise.all([
+    const [recent, pushAhead] = await Promise.all([
       includeRecent ? this.recentBranches(s.branch, refs) : [],
+      includeRecent && remotes.some(r => r.name === defaults.pushRemote) ? outgoingCount(this, s, refs, defaults) : null,
       annotate(this.root, s.files)
     ])
     if (includeRecent) await this.markRenames(s.files)
@@ -303,7 +305,7 @@ export class Repository {
     const operationToken = blocked ? digest([revision, operation, marker, s.files.map(f => f.stamp)]) : ''
     return { ...s, name: basename(this.root), root: this.root, linked: this.dir !== this.common,
       lists: lists.map(l => l.name), refs, recent, remotes, remote, target, revision, blocked,
-      operation, operationToken, gone, fingerprint: includeRecent ? fingerprint(s, refs) : undefined, ...defaults }
+      operation, operationToken, gone, pushAhead, fingerprint: includeRecent ? fingerprint(s, refs) : undefined, ...defaults }
   }
 
   async probe(previous) {
@@ -601,7 +603,7 @@ export class Repository {
     if (op === 'stageLines' || op === 'rollbackLines') return stageLines(this, s, data, op === 'rollbackLines')
     if (op === 'cherryPickMany') return pickMany(this, s, data)
     if (op === 'removeWorktree') return removeTree(this, data)
-    if (['undo', 'cherryPick', 'revert', 'restoreFile'].includes(op)) return historyAction(this, s, op, data)
+    if (['undo', 'resetSoft', 'cherryPick', 'revert', 'restoreFile'].includes(op)) return historyAction(this, s, op, data)
     if (['renameBranch', 'deleteBranch', 'trackBranch'].includes(op)) return branchAction(this, s, op, data)
     if (op === 'push') return push(this, s, data)
     if (['addToVcs', 'unstage', 'deleteFiles'].includes(op)) return this.changeFiles(s, op, data)
@@ -684,6 +686,7 @@ export class Repository {
     if (op === 'probe') return this.probe(data.fingerprint)
     if (op === 'state') return this.state()
     if (op === 'diff') return this.diff(data)
+    if (op === 'generateCommitMessage') return generateCommitMessage(this, data)
     if (op === 'editFile') return editFile(this, await this.state({ includeRecent: false }), data)
     if (op === 'log') return this.log(data)
     if (op === 'detail') return this.detail(data.hash)
@@ -696,6 +699,10 @@ export class Repository {
     if (op === 'saved') return saved(this, data)
     if (op === 'preview') return preview(this, data)
     if (op === 'compare') return compare(this, data)
+    if (op === 'resetPreview') {
+      const range = await resetRange(this, await this.state({ includeRecent: false }), data)
+      return compare(this, range)
+    }
     if (op === 'compareWorktree') return compareWorktree(this, data)
     if (op === 'rangeDiff') return rangeDiff(this, data)
     if (op === 'rangeLog') return rangeLog(this, data)

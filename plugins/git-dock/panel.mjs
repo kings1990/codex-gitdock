@@ -38,13 +38,13 @@ export const tools = [
 
 async function buildPanel() {
   const read = name => readFile(new URL('./ui/' + name, import.meta.url), 'utf8')
-  const [page, css, messages, i18n, view, bridge, updates, organizer, branches, extras, pushView, workbench, codemirror, editorDiff, editor, app] = await Promise.all(
-    ['index.html', 'style.css', 'messages.mjs', 'i18n.mjs', 'view.mjs', 'bridge.mjs', 'updates.mjs', 'organizer.mjs', 'branches.mjs', 'extras.mjs', 'push.mjs', 'tools.mjs', 'codemirror.mjs', 'editor-diff.mjs', 'editor.mjs', 'app.mjs'].map(read)
+  const [page, css, preferences, messages, i18n, view, bridge, updates, settings, organizer, branches, extras, pushView, workbench, codemirror, editorDiff, editor, app] = await Promise.all(
+    ['index.html', 'style.css', 'preferences.mjs', 'messages.mjs', 'i18n.mjs', 'view.mjs', 'bridge.mjs', 'updates.mjs', 'settings.mjs', 'organizer.mjs', 'branches.mjs', 'extras.mjs', 'push.mjs', 'tools.mjs', 'codemirror.mjs', 'editor-diff.mjs', 'editor.mjs', 'app.mjs'].map(read)
   )
   // MCP Apps load a single sandbox document, without a base URL for sibling files.
-  const script = [messages, i18n, view, bridge, updates, organizer, branches, extras, pushView, workbench, codemirror, editorDiff, editor, app].join('\n')
+  const script = [preferences, messages, i18n, view, bridge, updates, settings, organizer, branches, extras, pushView, workbench, codemirror, editorDiff, editor, app].join('\n')
     .replace(/^export (function|const) /gm, '$1 ')
-    .replace(/^import .* from '\.\/(messages|i18n|view|bridge|updates|organizer|branches|extras|push|tools|codemirror|editor-diff|editor)\.mjs'$/gm, '')
+    .replace(/^import .* from '\.\/(preferences|messages|i18n|view|bridge|updates|settings|organizer|branches|extras|push|tools|codemirror|editor-diff|editor)\.mjs'$/gm, '')
   return page.replaceAll('/mark.svg', mark)
     .replace('<link rel="stylesheet" href="/style.css">', () => '<style>' + css + '</style>')
     .replace('</body>', () => '<script>(() => {\n"use strict";\n' + script + '\n})()</script></body>')

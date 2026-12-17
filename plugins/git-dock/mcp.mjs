@@ -2,7 +2,9 @@ import { createInterface } from 'node:readline'
 import { randomBytes } from 'node:crypto'
 import { openPanelWorkspace } from './workspace.mjs'
 import { isWrite } from './git.mjs'
+import { writeClipboard } from './clipboard.mjs'
 import { createUpdater } from './updates.mjs'
+import { readPreferences, savePreferences } from './preferences.mjs'
 import { icons, panelResource, resource, tools, version } from './panel.mjs'
 
 const panels = new Map()
@@ -19,7 +21,7 @@ async function call({ name, arguments: args = {}, _meta: meta }) {
       if (Object.keys(args).length) throw new Error('仓库由当前会话决定，不接受外部路径。')
       const key = randomBytes(32).toString('hex')
       if (panels.size >= 64) panels.delete(panels.keys().next().value)
-      panels.set(key, { thread, cwd: process.cwd() })
+      panels.set(key, { thread, cwd: process.cwd(), scopes: new Map() })
       return { content: text('请在 GitDock 面板内查看并确认操作。'), _meta: { [sessionKey]: key } }
     }
     if (name === 'git_dock_ui' && !args?.session) {
@@ -27,11 +29,19 @@ async function call({ name, arguments: args = {}, _meta: meta }) {
     }
     const panel = panels.get(args.session)
     if (name !== 'git_dock_ui' || !panel || panel.thread !== thread) {
-      throw new Error('面板会话无效，请在当前会话中重新打开 GitDock。')
+      const error = { isError: true, content: text('面板会话无效，请在当前会话中重新打开 GitDock。') }
+      if (name === 'git_dock_ui' && !panel && typeof args.session === 'string' && /^[a-f0-9]{64}$/.test(args.session)) {
+        error._meta = { 'git-dock/sessionExpired': true }
+      }
+      return error
     }
     const { op, data } = args
     if (!data || typeof data !== 'object' || Array.isArray(data) || JSON.stringify(data).length > 2_000_000) {
       throw new Error('无效的面板请求或请求过大。')
+    }
+    if (op === 'copyText') {
+      const copied = await writeClipboard(data.text)
+      return { content: [], _meta: { gitDock: { copied } } }
     }
     if (op === 'pluginUpdate') {
       const install = data.action === 'install'
@@ -51,11 +61,13 @@ async function call({ name, arguments: args = {}, _meta: meta }) {
         throw err
       })
     }
+    if (op === 'preferences') return { content: [], _meta: { gitDock: await savePreferences(panel.scopes, data) } }
     const write = isWrite(op)
     if (write && installing) throw Error('GitDock 正在安装更新，请稍后重试。')
     if (write) writes++
     try {
       const result = await (await panel.workspace).execute(op, data)
+      if (['state', 'select', 'openWorktree'].includes(op)) result.preferences = await readPreferences(panel.scopes, result)
       return { content: [], _meta: { gitDock: result } }
     } finally {
       if (write) writes--

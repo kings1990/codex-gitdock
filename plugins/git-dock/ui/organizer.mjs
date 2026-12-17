@@ -98,27 +98,30 @@ export function createOrganizer({ api, perform, modal, getState, visibleSelectio
   const actions = {
     shelve: ['搁置所选变更', '确认搁置', '正在搁置…', '选中内容将保存到本工作树的 Shelf，并从工作区和暂存区移除。恢复时作为未暂存变更。'],
     stash: ['储藏所选变更', '确认储藏', '正在储藏…', '选中内容将保存到 Git Stash，并从工作区和暂存区移除。所有关联工作树可见。'],
-    rollback: ['回滚所选变更', '确认回滚', '正在回滚…', '先将选中内容备份到「搁置」，再把工作区和暂存区中的这些文件还原到 HEAD。']
+    rollback: ['回滚所选变更', '确认回滚', '正在回滚…']
   }
 
   function park(op, files = visibleSelection()) {
     if (!files.length) return
     const s = getState()
     const [heading, confirm, progress, hint] = actions[op]
-    const field = input('saveMessage', t('可选说明'), $('message').value.split('\n')[0].slice(0, 120))
-    field.maxLength = 120
+    const rollback = op === 'rollback'
+    const paths = new Set(files.map(f => f.path))
+    const field = rollback ? null : input('saveMessage', t('可选说明'), $('message').value.split('\n')[0].slice(0, 120))
     const box = modal(t(heading), t(confirm), () => {
       const data = { files: descriptors(files) }
-      if (op !== 'rollback') data.message = field.value.trim()
+      if (rollback) data.confirmed = true
+      else data.message = field.value.trim()
       perform(op, data, progress)
-    }, op === 'rollback' ? 'danger' : 'primary')
+    }, rollback ? 'danger' : 'primary')
     selectionScope(box, files)
-    if (op !== 'rollback') box.append(field)
-    box.append(el('p', 'caution', t(hint)))
-    const paths = new Set(files.map(f => f.path))
+    if (field) {
+      field.maxLength = 120
+      box.append(field, el('p', 'caution', t(hint)))
+    }
     let error = ''
     if (!s.head) error = t('请先完成首次提交。')
-    else if (op === 'rollback' && files.some(f => f.status === '??')) error = t('未跟踪文件不能回滚，请取消勾选或改用搁置。')
+    else if (rollback && files.some(f => f.status === '??')) error = t('未跟踪文件不能回滚，请取消勾选或改用搁置。')
     else if (op === 'stash' && files.some(f => f.status === 'D.')) error = t('按路径储藏不支持暂存删除，请改用搁置。')
     else if (op === 'stash' && s.files.some(f => !paths.has(f.path) && f.status !== '??' && !f.status.startsWith('.'))) {
       error = t('另有未勾选的暂存项，Git 储藏会包含它们。请改用搁置。')
@@ -126,6 +129,10 @@ export function createOrganizer({ api, perform, modal, getState, visibleSelectio
     if (error) {
       box.append(el('p', 'danger', error))
       $('ok').disabled = true
+    } else if (rollback) {
+      const added = files.filter(f => f.status === 'A.' && !paths.has(f.renamedFrom))
+      if (added.length) box.append(el('p', 'hint', t('新增文件将保留在本地，变为未跟踪文件。')))
+      if (added.length < files.length) box.append(el('p', 'hint', t('此操作无法撤销。')))
     }
   }
 
@@ -147,7 +154,7 @@ export function createOrganizer({ api, perform, modal, getState, visibleSelectio
     const list = $('savedList')
     const viewer = $('savedDiff')
     $('savedTitle').textContent = shelf ? t('搁置 · Shelf') : t('储藏 · Git Stash')
-    $('savedHint').textContent = shelf ? t('仅当前工作树 · 含回滚备份') : t('同仓库的工作树共享')
+    $('savedHint').textContent = shelf ? t('仅当前工作树') : t('同仓库的工作树共享')
     empty(list, t('正在读取…'))
     viewer.replaceChildren()
     async function inspect(row, item) {

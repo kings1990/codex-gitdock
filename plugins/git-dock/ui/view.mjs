@@ -4,9 +4,7 @@ const icons = {
   sliders: 'M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z',
   maximize: 'M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6',
   minimize: 'M10 4v6H4m16 0h-6V4m0 16v-6h6M4 14h6v6',
-  wrap: 'M3 5h18M3 11h14a4 4 0 0 1 0 8h-5m3-3-3 3 3 3M3 17h4',
-  sync: 'M3 8h18l-4-4m4 12H3l4 4',
-  globe: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2C6 7 6 17 12 22 18 17 18 7 12 2Z',
+  settings: 'M9.8 3 10.4 1.8h3.2L14.6 5l2 .9 3-1 1.7 2.9-2.4 2.4v3.6l2.4 2.4-1.7 2.9-3-1-2 .9-1 3.2h-3.2l-1-3.2-2-.9-3 1-1.7-2.9 2.4-2.4v-3.6L2.7 7.8l1.7-2.9 3 1 2-.9ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
   star: 'm12 2 3 6.5 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3L7 14.5l-5-5 7-1z',
   merge: 'M6 8v8M18 8c0 5-12 3-12 8M9 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0M21 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0M9 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   cherry: 'M11 16a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0M22 17a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0M6.5 12Q13 10 14 3q0 6 3.5 10M14 3Q9 1 5 5q5 2 9-2Z',
@@ -26,6 +24,7 @@ const icons = {
   branch: 'M6 3v12m12-6c0 6-5 9-9 9 M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M21 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   up: 'm6 15 6-6 6 6', down: 'm6 9 6 6 6-6', right: 'm9 6 6 6-6 6', left: 'm15 6-6 6 6 6',
   commit: 'M2 12h5m10 0h5 M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
+  sparkles: 'M10 4c1 6 2 7 8 8-6 1-7 2-8 9-1-7-2-8-8-9 6-1 7-2 8-8ZM19 2v6m-3-3h6M19 16v5m-2.5-2.5h5',
   history: 'M3 4v5h5m-5 0a9 9 0 1 1 1 8m8-10v6l4 2',
   refresh: 'M3 4v5h5 M21 20v-5h-5 M3 9a9 9 0 0 1 17-1m1 7a9 9 0 0 1-17 1',
   cloud: 'M6 18a5 5 0 0 1 0-10 7 7 0 0 1 13 2 4 4 0 0 1-1 8 M12 11v10m-3-3 3 3 3-3',
@@ -123,6 +122,12 @@ const fileIcons = buildFileIcons()
 
 export const displayPath = path => path.replaceAll('\n', '↵').replaceAll('\t', '⇥')
 
+export function absolutePath(root, path) {
+  const sep = root.startsWith('/') ? '/' : '\\'
+  const base = root.endsWith(sep) ? root : root + sep
+  return base + (sep === '/' ? path : path.replaceAll('/', sep))
+}
+
 export function fileCaption(file, byDirectory, byModule = false, label = '') {
   const { path } = file
   const slash = path.lastIndexOf('/')
@@ -187,6 +192,21 @@ function groupModules(files, roots) {
     }
     return { ...file, module: modules.has('.') ? '.' : '' }
   })
+}
+
+export function bindListKeys(list, selector, select = node => node.click()) {
+  list.onkeydown = event => {
+    if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+    const row = event.target.closest(selector)
+    if (!row) return
+    event.preventDefault()
+    const rows = [...list.querySelectorAll(selector)].filter(node => !node.closest('details:not([open])'))
+    const next = rows[rows.indexOf(row) + (event.key === 'ArrowDown' ? 1 : -1)]
+    if (!next) return
+    next.focus()
+    select(next)
+  }
 }
 
 export function createReviewTree(tree, fold, bindFile) {
@@ -464,7 +484,7 @@ export function bindChangeChecks(content, sources, changes, bar, onChange) {
       const checked = rows ? rows.has(group[0].row) : !!file
       checks[i].checked = checked
       if (checked) n++
-      for (const line of group) sources.get(line)[0].parentElement.classList.toggle('included', checked)
+      for (const line of group) sources.get(line)?.[0].parentElement.classList.toggle('included', checked)
     })
     count.textContent = t('已选 {0} / {1} 处', n, changes.length)
   }
@@ -578,7 +598,17 @@ export function codeView(lines, split, hunkAction) {
   }
   for (const [left, right] of pairs) {
     if (left?.type === 'remove' && right?.type === 'add' && left.text.length + right.text.length <= 4096) {
-      emphasizePair(sources.get(left)[0], sources.get(right)[0])
+      const before = sources.get(left)[0], after = sources.get(right)[0]
+      emphasizePair(before, after)
+      // Keep both Git rows for selection, but index only the visible row for search.
+      if (!split && right.row === left.row + 1 && left.text.length > 2 &&
+          !before.childElementCount && after.childElementCount) {
+        before.parentElement.remove()
+        sources.delete(left)
+        const row = after.parentElement
+        row.classList.replace('add', 'inline-edit')
+        row.firstChild.textContent = left.left
+      }
     }
   }
   return { content, sources, hunks }
@@ -721,13 +751,13 @@ export function createDiffSearch() {
     select(current + (event.shiftKey ? -1 : 1))
   }
 
-  function attach(rows) {
+  function attach(rows, focus = true) {
     sources = rows
     button.hidden = !sources.size
     if (!bar.hidden) {
       marked.clear()
       search(hits[current])
-      input.focus({ preventScroll: true })
+      if (focus) input.focus({ preventScroll: true })
     }
   }
   return { button, bar, attach }

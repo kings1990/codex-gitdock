@@ -4,6 +4,11 @@ import { el, button, toolButton, setTip, syncColumns } from './view.mjs'
 import { t } from './i18n.mjs'
 
 const cm = codeMirror
+const inlineTheme = cm.EditorView.theme({
+  '.cm-inlineChangedLine': { backgroundColor: 'transparent' },
+  '.cm-inlineChangedLine .cm-changedText': { color: 'var(--green)', background: '#36ae7645' },
+  '.cm-inlineChangedLine .cm-deletedText': { color: 'var(--red)', background: '#ff657b42' }
+})
 const parsers = {
   xml: cm.xml, html: cm.html, htm: cm.html, svg: cm.xml, vue: cm.html,
   js: cm.javascript, jsx: cm.javascript, mjs: cm.javascript, cjs: cm.javascript,
@@ -11,9 +16,18 @@ const parsers = {
   c: cm.c, h: cm.c, cpp: cm.cpp, hpp: cm.cpp, cs: cm.csharp, java: cm.java, kt: cm.kotlin, py: cm.python
 }
 
-export function bindEditLines(content, sources, open) {
+export function bindEditLines(content, sources, open, editLine) {
   for (const [line, spans] of sources) {
     if (line.right) spans.at(-1).dataset.editLine = line.right
+  }
+  content.tabIndex = 0
+  content.setAttribute('role', 'region')
+  content.setAttribute('aria-label', t('编辑工作区文件'))
+  content.setAttribute('aria-keyshortcuts', 'Enter')
+  content.onkeydown = event => {
+    if (event.target !== content || event.key !== 'Enter' || event.isComposing || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
+    event.preventDefault()
+    open(editLine)
   }
   content.onclick = event => {
     const span = event.target.closest('[data-edit-line]')
@@ -30,40 +44,21 @@ export function bindEditLines(content, sources, open) {
   }
 }
 
-class EditorMarker extends cm.GutterMarker {
-  constructor(value) {
+class ChangeMarker extends cm.GutterMarker {
+  constructor(check) {
     super()
-    this.value = value
+    this.check = check
   }
-  eq(other) { return this.value === other.value }
+  eq(other) { return this.check === other.check }
   toDOM() {
-    if (typeof this.value === 'string') return document.createTextNode(this.value)
     // A gutter owns its marker DOM until the old viewport has been retired.
     const label = el('label')
-    label.append(this.value)
+    label.append(this.check)
     return label
   }
 }
 
 const chunksChanged = update => cm.getChunks(update.startState)?.chunks !== cm.getChunks(update.state)?.chunks
-
-function originalNumbers() {
-  return cm.gutter({
-    class: 'cm-originalNumbers',
-    lineMarkerChange: chunksChanged,
-    lineMarker(view, line) {
-      const { chunks } = cm.getChunks(view.state)
-      const chunk = chunks.findLast(c => c.fromB <= line.from)
-      if (chunk && line.from < chunk.toB) return new EditorMarker('')
-      const delta = chunk ? chunk.left + chunk.removed - chunk.right - chunk.added : 0
-      return new EditorMarker(String(view.state.doc.lineAt(line.from).number + delta))
-    },
-    widgetMarker(view, widget, block) {
-      const chunk = cm.getChunks(view.state).chunks.find(c => c.fromB === block.from)
-      if (chunk?.removed) return new EditorMarker(Array.from({ length: chunk.removed }, (_, i) => chunk.left + i + 1).join('\n'))
-    }
-  })
-}
 
 function changeGutter(diffConfig, checks, split, left) {
   if (!checks) return []
@@ -71,7 +66,7 @@ function changeGutter(diffConfig, checks, split, left) {
     const { chunks } = cm.getChunks(view.state)
     if (!diffConfig.isSaved(chunks)) return null
     const i = chunks.findIndex(c => (left ? c.fromA : c.fromB) === pos && (c.added === 0) === deletion)
-    return i < 0 ? null : new EditorMarker(checks[i])
+    return i < 0 ? null : new ChangeMarker(checks[i])
   }
   return cm.gutter({
     class: 'cm-changeChecks',
@@ -168,7 +163,7 @@ export function createFileEditor({ path, text, original, changes, checks, line, 
       doc: previous?.doc || saved,
       selection: previous?.selection || { anchor },
       extensions: [
-        shared, split ? [] : originalNumbers(), cm.lineNumbers(), changeGutter(diffConfig, checks, split, false),
+        shared, cm.lineNumbers(), changeGutter(diffConfig, checks, split, false),
         cm.bracketMatching(), cm.history(),
         history ? cm.historyField.init(() => history) : [],
         cm.keymap.of([...cm.historyKeymap, ...cm.searchKeymap, ...cm.defaultKeymap, cm.indentWithTab]),
@@ -186,7 +181,9 @@ export function createFileEditor({ path, text, original, changes, checks, line, 
       view = instance.b
       syncColumns([instance.a.scrollDOM, instance.b.scrollDOM], () => sync && !wrap)
     } else {
-      working.extensions.push(cm.unifiedMergeView({ original: base, diffConfig, mergeControls: false }))
+      working.extensions.push(inlineTheme, cm.unifiedMergeView({
+        original: base, diffConfig, mergeControls: false, allowInlineDiffs: true
+      }))
       instance = view = new cm.EditorView({ ...working, parent: host })
     }
     counts(view.state)

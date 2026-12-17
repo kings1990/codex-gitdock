@@ -4,7 +4,7 @@ import { isUtf8 } from 'node:buffer'
 import { isSystemFile } from './changes.mjs'
 import { check, emptyTree, hashPattern, split0, stale, validPath } from './git-utils.mjs'
 import { staged } from './saved.mjs'
-import { checkUnused } from './branch-ops.mjs'
+import { checkUnused, historyCommit } from './branch-ops.mjs'
 
 const clean = '请先提交或收起本地变更。'
 const protectedHead = '当前提交已在远端跟踪历史中，或上游状态不明。请先抓取核对，已共享提交请用 Revert。'
@@ -40,8 +40,35 @@ async function restoreFile(repo, s, hash, path, detail) {
   return { notice: '历史版本已恢复到工作区，未暂存。' }
 }
 
+export async function resetRange(repo, s, data) {
+  check(s.revision === data.revision && !s.blocked && s.branch && s.head, stale)
+  check(!s.gone && !(s.upstream && s.ahead === null), protectedHead)
+  const hash = await historyCommit(repo, s, data.hash)
+  check(hash !== s.head && (await repo.git(['merge-base', hash, s.head], { allow: [1] })).trim() === hash,
+    '只能软重置到当前分支的祖先提交。')
+  const range = hash + '..' + s.head
+  const [all, local, paths] = await Promise.all([
+    repo.git(['rev-list', '--count', range]),
+    repo.git(['rev-list', '--count', range, '--not', '--remotes']),
+    repo.changedPaths(hash, s.head)
+  ])
+  check(all === local, '撤回范围包含远端跟踪历史中的提交，请使用 Revert。')
+  check(![...paths].some(isSystemFile), '系统文件不参与提交')
+  return { from: hash, to: s.head }
+}
+
+async function resetSoft(repo, s, data) {
+  const { from } = await resetRange(repo, s, data)
+  const latest = await repo.state({ includeRecent: false })
+  check(latest.revision === s.revision && !latest.blocked, stale)
+  check(!latest.files.some(f => !f.system || f.status !== '??'), clean)
+  await repo.git(['reset', '--soft', from, '--'])
+  return { notice: '已软重置，改动保留在暂存区。' }
+}
+
 export async function historyAction(repo, s, op, data) {
   confirmed(data)
+  if (op === 'resetSoft') return resetSoft(repo, s, data)
   if (op === 'undo') {
     await mayRewrite(repo, s, data)
     const { range, files } = await repo.detail(s.head)
@@ -178,7 +205,7 @@ export async function conflictAction(repo, s, op, data) {
     checkOperation(await repo.state({ includeRecent: false }), data)
     if (choice === 'edit') {
       check(!panes.binary && panes.work !== null && typeof text === 'string' && !text.includes('\0') &&
-        Buffer.byteLength(text) <= maxText && !/^(<{7}|={7}|>{7})( |$)/m.test(text), '请检查合并结果并移除冲突标记。')
+        Buffer.byteLength(text) <= maxText && !/^(<{7,}|\|{7,}|={7,}|>{7,})(?:[ \t]|$)/m.test(text), '请检查合并结果并移除冲突标记。')
       await writeFile(join(repo.root, path), text)
     } else if (panes[choice] === null) {
       await repo.git(['rm', '--', path])

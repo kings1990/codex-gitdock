@@ -14,6 +14,17 @@ export function pushDefaults(active, remotes, branch, mode) {
   return { pushRemote, pushTarget }
 }
 
+export async function outgoingCount(repo, s, refs, { pushRemote, pushTarget }) {
+  if (!s.head || !s.branch || !pushTarget) return null
+  const destination = pushRemote + '/' + pushTarget
+  if (s.upstream === destination) return s.ahead
+  const base = refs.find(r => r.ref === 'refs/remotes/' + destination)?.oid
+  if (base === s.head) return 0
+  // A new branch inherits history already published on other branches.
+  const range = base ? [base + '..' + s.head] : [s.head, '--not', '--remotes']
+  return repo.git(['rev-list', '--count', ...range, '--']).then(Number, () => null)
+}
+
 export async function rangeLog(repo, { base, tip, offset = 0 }) {
   check(typeof tip === 'string' && hashPattern.test(tip) && typeof base === 'string' &&
     (!base || hashPattern.test(base)) && Number.isSafeInteger(offset) && offset >= 0, stale)
