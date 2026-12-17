@@ -51,6 +51,7 @@ writeFileSync(groupsFile, JSON.stringify([[git('rev-parse', '--show-toplevel'),
   git('-C', web, 'rev-parse', '--show-toplevel')]]))
 const detached = process.argv.includes('--detached')
 const app = panelClient(dir, detached ? '/' : root)
+let reopens = 0
 const narrowScreen = { matches: false, addEventListener(type, listener) { this.change = listener } }
 function setNarrow(matches) {
   narrowScreen.matches = matches
@@ -59,7 +60,10 @@ function setNarrow(matches) {
 async function panelDOM() {
   const { resources: [{ uri }] } = await app.send('resources/list')
   const { contents: [{ text }] } = await app.send('resources/read', { uri })
-  const result = await app.call({ name: 'open_git_dock', arguments: {} })
+  // Restore a historical tool result issued by a different server process.
+  const previous = detached ? panelClient(join(dir, 'previous'), '/') : app
+  const result = await previous.call({ name: 'open_git_dock', arguments: {} })
+  if (detached) previous.close()
   return new JSDOM(text, {
     // Exercise both a storage-enabled host and a sandbox with an opaque origin.
     url: detached ? 'about:blank' : 'https://panel.example/',
@@ -84,6 +88,10 @@ async function panelDOM() {
             reply({ method: 'ui/notifications/tool-result', params: result })
           } else if (method === 'tools/call') {
             const { name, arguments: args } = params
+            if (name === 'open_git_dock') {
+              assert.equal(Object.keys(args).length, 0)
+              reopens++
+            }
             reply({ id, result: await app.call({ name, arguments: args }) })
           }
         }
@@ -154,6 +162,7 @@ try {
     $('choices').querySelector('button').click()
   }
   await wait(() => hasAddition('workDiff', '改动'), 'the working tree diff')
+  assert.equal(reopens, detached ? 1 : 0)
   assert.equal($('work').hidden, false)
   assert.equal($('start').hidden, true)
   $('pluginUpdates').click()

@@ -9,7 +9,7 @@ import { bindEditLines, createFileEditor } from './editor.mjs'
 import { createActivity, installSplitters, preference, windowRows } from './extras.mjs'
 
 const $ = id => document.getElementById(id)
-let startChoices, startError, notice
+let startChoices, startError, suspended, notice
 for (const i of document.querySelectorAll('[data-icon]')) i.replaceWith(icon(i.dataset.icon))
 
 let state, loading, mode = 'work', selected = new Map(), current = ''
@@ -362,14 +362,31 @@ function restoreWorkspace(next) {
   $('tree').scrollTop = $('refs').scrollTop = 0
 }
 
-function showStart(choices = []) {
+function showStart(choices = [], disconnected = false) {
+  if (state) {
+    tab('work')
+    diffSeq.clear()
+    ignoredSeq++
+    if ($('dialog').open) $('dialog').close()
+    suspended = state
+    state = null
+    $('trees').disabled = $('activity').disabled = true
+    for (const id of ['location', 'tracking', 'sync']) $(id).textContent = ''
+    $('warning').hidden = $('followUps').hidden = $('toast').hidden = true
+  }
   startChoices = choices
+  $('reconnect').hidden = !disconnected
   document.querySelector('header').hidden = $('work').hidden = true
   $('start').hidden = false
-  $('startTitle').textContent = choices.length ? t('选择仓库') : t('未连接到 Git 仓库')
-  $('startHint').textContent = choices.length
-    ? t('Codex 没有指定当前仓库。请核对路径，选择要在此标签页中打开的仓库。')
-    : t('请进入本地 Git 项目会话，再从右上角的侧面板打开 GitDock。')
+  if (disconnected) {
+    $('startTitle').textContent = t('面板连接已断开')
+    $('startHint').textContent = t('请重新连接。如果仍然失败，请在当前对话中重新打开 GitDock。')
+  } else {
+    $('startTitle').textContent = choices.length ? t('选择仓库') : t('未连接到 Git 仓库')
+    $('startHint').textContent = choices.length
+      ? t('Codex 没有指定当前仓库。请核对路径，选择要在此标签页中打开的仓库。')
+      : t('请进入本地 Git 项目会话，再从右上角的侧面板打开 GitDock。')
+  }
   $('choices').replaceChildren(...choices.map(({ id, name, root }) => {
     const item = button(t('打开 {0}', root), 'folder', () => refresh({ choice: id }))
     const label = el('span', 'grow')
@@ -383,13 +400,17 @@ function showStart(choices = []) {
 
 function applyState(next, task) {
   const previous = state
+  if (!state) {
+    state = suspended
+    suspended = null
+    $('start').hidden = $('reconnect').hidden = true
+    $('choices').replaceChildren()
+    document.querySelector('header').hidden = $('work').hidden = false
+  }
   const same = state && (task?.moveDraft || draftKey(state) === draftKey(next))
   if (!state) {
     $('message').value = readDraft(next)
     if ($('message').value) showComposer(true)
-    $('start').hidden = true
-    $('choices').replaceChildren()
-    document.querySelector('header').hidden = $('work').hidden = false
   } else if (!same) {
     restoreWorkspace(next)
   } else if (!task && state.head !== next.head) {
@@ -414,16 +435,20 @@ function applyState(next, task) {
   if (mode === 'shelf' || mode === 'stash') organizer.showSaved(mode, !!same)
 }
 
-async function refresh({ repoId = state?.repoId ?? 0, choice, treeId } = {}) {
-  if (editor) return leaveEditor(() => refresh({ repoId, choice, treeId }))
-  if (loading && (!state || repoId === loading.repoId)) return
-  const status = !state ? (choice === undefined ? '正在读取工作区…' : '正在打开仓库…')
+function canReconnect() {
+  return !editor && !loading && !tasks.size && !previews.size && !$('dialog').open
+}
+
+async function refresh({ repoId = state?.repoId ?? 0, choice, treeId, renew = false } = {}) {
+  if (editor) return leaveEditor(() => refresh({ repoId, choice, treeId, renew }))
+  if (loading && (loading.renew || !state || repoId === loading.repoId)) return
+  const status = renew ? '正在重新连接…' : !state ? (choice === undefined ? '正在读取工作区…' : '正在打开仓库…')
     : repoId === state.repoId ? '正在刷新…' : '正在切换仓库…'
-  const load = { repoId, status }
+  const load = { repoId, status, renew }
   loading = load
   closeMenus()
   document.body.classList.add('busy')
-  $('start').inert = true
+  $('start').inert = $('reconnect').disabled = true
   $('startError').hidden = $('retry').hidden = true
   if (state) updateTaskControls()
   else $('status').textContent = t(status)
@@ -431,7 +456,8 @@ async function refresh({ repoId = state?.repoId ?? 0, choice, treeId } = {}) {
   // Returning during a write must not expose its temporary index as a new draft.
   let next = tasks.get(repoId)?.source, failure
   try {
-    if (treeId) {
+    if (renew) next = await reconnect(state?.root ?? suspended?.root)
+    else if (treeId) {
       next = await request('openWorktree', { repoId, treeId })
       if (tasks.has(next.repoId)) next = tasks.get(next.repoId).source
     }
@@ -440,13 +466,21 @@ async function refresh({ repoId = state?.repoId ?? 0, choice, treeId } = {}) {
   if (loading !== load) return
   loading = null
   document.body.classList.remove('busy')
-  $('start').inert = false
+  $('start').inert = $('reconnect').disabled = false
+  if (failure?.expired && !renew && canReconnect()) return refresh({ renew: true })
+  const disconnected = failure && (renew || failure.disconnected)
+  $('pluginUpdates').disabled = !!disconnected
+  if (!disconnected && !translateUpdates) {
+    translateUpdates = createUpdates(request, () => !!(loading || tasks.size || previews.size || editor?.dirty || state?.blocked), notify)
+  }
   if (failure) {
+    if (disconnected) showStart([], true)
     if (!state) {
       if ($('start').hidden) showStart()
       startError = failure.message
       $('startError').textContent = localMessage(startError)
-      $('startError').hidden = $('retry').hidden = false
+      $('startError').hidden = false
+      $('retry').hidden = !!disconnected
     } else {
       updateTaskControls()
       notify(failure.message, true)
@@ -455,6 +489,7 @@ async function refresh({ repoId = state?.repoId ?? 0, choice, treeId } = {}) {
     if (!tasks.size && !previews.size) $('status').textContent = t('刷新失败')
     return
   }
+  if (renew) pendingConflicts.clear()
   if (next.choices) return showStart(next.choices)
   applyState(next)
 }
@@ -555,7 +590,7 @@ async function perform(op, data, status, promptPush = false) {
   task.status = '正在刷新…'
   renderStatus()
   try {
-    if (op !== 'saveFile' || result) next = await request('state', { repoId })
+    if (!failure?.expired && (op !== 'saveFile' || result)) next = await request('state', { repoId })
   } catch (err) { refreshError = err }
   tasks.delete(repoId)
 
@@ -613,9 +648,12 @@ async function perform(op, data, status, promptPush = false) {
   const confirm = success && !result.warning && promptPush && followUp && next.branch === source.branch && !$('push').disabled
   const error = op === 'saveFile' && failure?.message === '仓库或文件已变化，请刷新后重新确认。'
     ? '仓库或文件已变化，未覆盖磁盘文件。请复制需要的修改，再退出编辑并重新打开。' : failure?.message
-  const messages = [result?.notice, result?.paths, error, refreshError?.message]
+  const recover = (failure?.expired || refreshError?.expired) && canReconnect()
+  const messages = [result?.notice, result?.paths, failure?.expired && recover ? '操作未重试，请核对仓库状态。' : error,
+    recover ? null : refreshError?.message]
   if (promptPush && success && !result.warning && !confirm) messages.push('请在原仓库点击「推送」继续。')
   notify(messages, !!result?.warning || !!failure || !!refreshError, prefix)
+  if (recover) return refresh({ renew: true })
   if (confirm) workbench.resumePush(true)
   if (op === 'restore' && success && followUp) tab('work')
 }
@@ -1758,6 +1796,7 @@ $('repository').onchange = () => {
 $('logTab').onclick = () => tab('log')
 $('clearFileLog').onclick = () => selectLogRef(logRef)
 $('retry').onclick = $('refresh').onclick = () => refresh()
+$('reconnect').onclick = () => refresh({ renew: true })
 $('branch').onclick = () => chooseBranch()
 $('newBranch').onclick = () => chooseBranch(true)
 $('fetch').onclick = () => perform('fetch', {}, '正在抓取…')
@@ -1923,7 +1962,9 @@ async function probe() {
       else applyState(next)
     }
   } catch (err) {
-    if (state === source) notify(err.message, true)
+    if (state !== source) return
+    if (err.expired && canReconnect()) return refresh({ renew: true })
+    notify(err.message, true)
   } finally { probing = false }
 }
 window.setInterval(probe, 5000)
@@ -1995,7 +2036,7 @@ function changeLanguage() {
   $('author').options[0].text = t('所有作者')
   if (notice) $('toast').firstElementChild.textContent = notice()
   if (!state) {
-    if (startChoices) showStart(startChoices)
+    if (startChoices) showStart(startChoices, !$('reconnect').hidden)
     else $('status').textContent = t('正在读取工作区…')
     if (startError) $('startError').textContent = localMessage(startError)
     return
@@ -2016,6 +2057,5 @@ function setTheme(theme) {
 }
 systemLight?.addEventListener?.('change', () => setTheme())
 setTheme()
-const request = connect(initLanguage(changeLanguage), setTheme)
+const { request, reconnect } = connect(initLanguage(changeLanguage), setTheme)
 refresh()
-translateUpdates = createUpdates(request, () => !!(loading || tasks.size || previews.size || editor?.dirty || state?.blocked), notify)

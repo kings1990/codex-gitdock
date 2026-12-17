@@ -46,6 +46,7 @@
       <div id="choices"></div>
       <p id="startError" role="alert" hidden></p>
       <button id="retry" data-hint="重新读取工作区" class="outline" hidden><i data-icon="refresh"></i></button>
+      <button id="reconnect" class="outline" hidden><i data-icon="refresh"></i><span data-i18n="重新连接"></span></button>
     </div>
   </section>
   <main id="work">
@@ -174,7 +175,7 @@
     <span class="divider"></span><span id="location" class="truncate"></span><span class="grow"></span>
     <span class="remote"><i data-icon="branch"></i><span id="tracking"></span></span>
     <span id="sync"></span><span class="divider"></span>
-    <button id="pluginUpdates" aria-haspopup="dialog" data-hint="关于与更新"><i data-icon="download"></i></button>
+    <button id="pluginUpdates" aria-haspopup="dialog" data-hint="关于与更新" disabled><i data-icon="download"></i></button>
     <label class="language"><i data-icon="globe"></i><span id="languageCode"></span><select id="language" data-hint="切换界面语言"></select></label>
   </footer>
   <div id="fileMenu" role="menu" class="scroll context-menu" data-label="文件操作" hidden></div>

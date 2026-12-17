@@ -6,12 +6,12 @@ export function connect(setHostLocale, setTheme) {
   const host = window.parent
   let origin = '*', seq = 0
   const pending = new Map()
-  const session = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('未收到 Codex 面板授权，请重新打开标签页。')), 30000)
+  let session = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => finish(null, '未收到 Codex 面板授权，请重新打开标签页。'), 30000)
     function finish(key, message) {
       clearTimeout(timer)
       if (key) resolve(key)
-      else reject(new Error(message || '无法连接到本地项目，请重新打开 GitDock。'))
+      else reject(Object.assign(new Error(message || '无法连接到本地项目，请重新打开 GitDock。'), { disconnected: true }))
     }
 
     window.addEventListener('message', event => {
@@ -48,23 +48,48 @@ export function connect(setHostLocale, setTheme) {
   function rpc(method, params) {
     return new Promise((resolve, reject) => {
       const id = ++seq
+      const authorizing = method === 'ui/initialize' || params?.name === 'open_git_dock'
+      const slow = ['push', 'deleteRemote', 'pullMerge', 'pullRebase', 'checkoutUpdate', 'update', 'cherryPickMany', 'rebase', 'checkoutRebase']
       const timer = setTimeout(() => {
         pending.delete(id)
-        reject(new Error('操作未及时返回，请刷新确认仓库状态，不要重复提交。'))
-      }, method === 'ui/initialize' ? 15000 : ['push', 'deleteRemote', 'pullMerge', 'pullRebase', 'checkoutUpdate', 'update', 'cherryPickMany', 'rebase', 'checkoutRebase'].includes(params?.arguments?.op) ? 300000 : 150000)
+        reject(new Error(authorizing ? '未收到 Codex 面板授权，请重新打开标签页。' : '操作未及时返回，请刷新确认仓库状态，不要重复提交。'))
+      }, authorizing ? 15000 : slow.includes(params?.arguments?.op) ? 300000 : 150000)
       pending.set(id, { resolve, reject, timer })
       send({ id, method, params })
     })
   }
 
-  return async (op, data) => {
-    const key = await session
+  async function call(key, op, data) {
     // The desktop host can discard custom request metadata when forwarding tools/call.
     const result = await rpc('tools/call', {
       name: 'git_dock_ui', arguments: { session: key, op, data }
     })
-    if (result?.isError) throw new Error(result.content?.[0]?.text || 'Git 操作失败')
+    if (result?.isError) {
+      const error = new Error(result.content?.[0]?.text || 'Git 操作失败')
+      error.expired = result._meta?.['git-dock/sessionExpired'] === true
+      throw error
+    }
     if (!result?._meta?.gitDock) throw new Error('未收到 Git 结果，请刷新确认工作区状态。')
     return result._meta.gitDock
   }
+
+  async function request(op, data) {
+    return call(await session, op, data)
+  }
+
+  async function reconnect(root) {
+    const result = await rpc('tools/call', { name: 'open_git_dock', arguments: {} })
+    if (result?.isError) throw new Error(result.content?.[0]?.text || '无法连接到本地项目，请重新打开 GitDock。')
+    const key = result?._meta?.['git-dock/session']
+    if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) throw new Error('未收到 Codex 面板授权，请重新打开标签页。')
+
+    // Repository IDs and explicit choices belong to the old session.
+    let next = await call(key, 'state', { repoId: 0 })
+    const match = root && next.repositories?.find(repo => repo.root === root)
+    if (match && match.id !== next.repoId) next = await call(key, 'state', { repoId: match.id })
+    session = Promise.resolve(key)
+    return next
+  }
+
+  return { request, reconnect }
 }

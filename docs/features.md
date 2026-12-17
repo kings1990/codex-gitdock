@@ -50,6 +50,8 @@ In a Codex desktop client with MCP App tabs, start a new session for a trusted l
 
 If GitDock isn’t in the shortcuts, expand the full tools list. Pin GitDock if your client supports it. The installer doesn’t open the panel.
 
+When you return to an earlier thread, GitDock automatically tries to reconnect once if the panel session has expired. If that fails, click **Reconnect** or send `open GitDock` again in the same thread. If a repository list appears, check the path before selecting it again. Reconnecting reloads the working tree without retrying commits or pushes.
+
 ### Update or uninstall
 
 **GitHub stable**: Save edits, let Git tasks finish and resolve any merge conflicts. Run `npx github:kings1990/codex-gitdock` or select **About & updates → Update now** at the bottom of the panel. Open a new session after updating. Restart Codex if the old version persists.

@@ -119,7 +119,7 @@ test('Avoid pulling the longer pane back when synchronizing horizontal scrolling
   assert.equal(left.scrollLeft, 50)
 })
 
-async function openPanel(t, call) {
+async function openPanel(t, call, { raw = false, session = 'example' } = {}) {
   const { text } = await panelResource(resource.uri)
   const { window: w } = new JSDOM(text, {
     runScripts: 'dangerously',
@@ -132,10 +132,12 @@ async function openPanel(t, call) {
           }))
           if (method === 'ui/initialize') reply({ id, result: { hostContext: { locale: 'zh' } } })
           else if (method === 'ui/notifications/initialized') {
-            reply({ method: 'ui/notifications/tool-result', params: { _meta: { 'git-dock/session': 'example' } } })
+            reply({ method: 'ui/notifications/tool-result', params: { _meta: { 'git-dock/session': session } } })
           } else {
-            try { reply({ id, result: { _meta: { gitDock: await call(params.arguments) } } }) }
-            catch (error) { reply({ id, error: { message: error.message } }) }
+            try {
+              const result = raw ? await call(params) : { _meta: { gitDock: await call(params.arguments) } }
+              reply({ id, result })
+            } catch (error) { reply({ id, error: { message: error.message } }) }
           }
         }
       }
@@ -154,6 +156,136 @@ async function openPanel(t, call) {
   }
   return { w, $, wait }
 }
+
+const expired = {
+  isError: true, content: [{ text: '面板会话无效，请在当前会话中重新打开 GitDock。' }],
+  _meta: { 'git-dock/sessionExpired': true }
+}
+const authorized = session => ({ _meta: { 'git-dock/session': session } })
+const panelResult = gitDock => ({ _meta: { gitDock } })
+
+test('Retry an expired panel only once, then let the user reconnect with a fresh credential', async t => {
+  const old = '1'.repeat(64), fresh = '9af3'.repeat(16)
+  const opens = [], reads = []
+  const { w, $, wait } = await openPanel(t, ({ name, arguments: args }) => {
+    if (name === 'open_git_dock') {
+      opens.push(Object.keys(args))
+      if (opens.length === 1) throw Error('host unavailable')
+      return authorized(fresh)
+    }
+    if (args.op === 'state') reads.push(args.session)
+    if (args.session !== fresh) return expired
+    return panelResult({ choices: [{ name: 'demo', root: '/demo', id: 0 }] })
+  }, { raw: true, session: old })
+  await wait(() => !$('start').hidden)
+  assert.equal(opens.length, 1)
+  assert.ok(!$('reconnect').hidden && $('retry').hidden)
+  assert.equal($('reconnect').textContent, '重新连接')
+  $('language').value = 'en'
+  $('language').dispatchEvent(new w.Event('change'))
+  assert.equal($('reconnect').textContent, 'Reconnect')
+  $('reconnect').click()
+  $('reconnect').click()
+  await wait(() => $('choices').querySelector('button'))
+  assert.deepEqual(opens, [[], []])
+  assert.deepEqual(reads, [old, fresh])
+  assert.ok($('reconnect').hidden && $('startError').hidden)
+  assert.ok(!w.document.body.textContent.includes(fresh))
+})
+
+test('A missing initial credential allows a manual reconnect without a retry loop', async t => {
+  let opens = 0
+  const { $, wait } = await openPanel(t, ({ name }) => {
+    if (name === 'open_git_dock') {
+      opens++
+      return authorized('a'.repeat(64))
+    }
+    return expired
+  }, { raw: true, session: null })
+  await wait(() => !$('reconnect').hidden)
+  assert.equal(opens, 0)
+  $('reconnect').click()
+  await wait(() => !$('reconnect').disabled && !$('startError').hidden)
+  assert.equal(opens, 1)
+  assert.equal($('reconnect').hidden, false)
+})
+
+test('Do not reauthorize a rejected thread or a normal Git failure based on its text', async t => {
+  let opens = 0
+  const { $, wait } = await openPanel(t, ({ name }) => {
+    if (name === 'open_git_dock') opens++
+    return { isError: true, content: expired.content }
+  }, { raw: true })
+  await wait(() => !$('startError').hidden)
+  assert.match($('startError').textContent, /面板会话无效/)
+  assert.equal(opens, 0)
+  assert.ok(!$('retry').hidden)
+})
+
+test('Ask again before selecting a repository in a new session and keep the original draft', async t => {
+  const repo = { id: 0, name: 'demo', root: '/demo' }
+  const fresh = 'f'.repeat(64)
+  const choices = [], diffs = []
+  const { w, $, wait } = await openPanel(t, ({ name, arguments: { session, op, data } }) => {
+    if (name === 'open_git_dock') return authorized(fresh)
+    if (op === 'probe') return expired
+    if (op === 'state') return panelResult({ choices: [{ ...repo, id: session === fresh ? 1 : 0 }] })
+    if (op === 'select') choices.push([session, data.choice])
+    if (op === 'diff') {
+      diffs.push(session)
+      return panelResult({ patch: '@@ -1 +1 @@\n-old\n+new\n', layer: 'all' })
+    }
+    return panelResult({
+      ...repo, repoId: 0, repositories: [repo], revision: 'test', branch: 'main', head: 'abc',
+      files: [{ path: 'sample', status: '.M', stamp: '1' }], remotes: [], lists: [], refs: []
+    })
+  }, { raw: true })
+  const select = () => $('choices').querySelector('button')
+  await wait(select)
+  select().click()
+  await wait(() => $('workDiff').querySelector('.diff-modes'))
+  $('message').value = 'draft'
+  w.dispatchEvent(new w.Event('focus'))
+  await wait(select)
+  assert.equal($('work').hidden, true)
+  assert.deepEqual(choices, [['example', 0]])
+  select().click()
+  await wait(() => !$('work').hidden)
+  assert.deepEqual(choices, [['example', 0], [fresh, 1]])
+  assert.deepEqual(diffs, ['example', fresh])
+  assert.equal($('message').value, 'draft')
+})
+
+test('Recover an open panel after a service restart without replaying a commit', async t => {
+  const repo = { id: 0, name: 'demo', root: '/demo' }
+  const fresh = '3'.repeat(64)
+  let commits = 0, opens = 0
+  const { w, $, wait } = await openPanel(t, ({ name, arguments: { op, session } }) => {
+    if (name === 'open_git_dock') {
+      opens++
+      return authorized(fresh)
+    }
+    if (op === 'commit') commits++
+    if (commits && session !== fresh) return expired
+    if (op === 'state') return panelResult({
+      ...repo, repoId: 0, repositories: [repo], revision: 'test', branch: 'main', head: 'abc',
+      files: session === fresh ? [] : [{ path: 'sample', status: '.M', stamp: '1' }],
+      remotes: [], lists: [], refs: []
+    })
+    return panelResult({ patch: '', layer: 'all' })
+  }, { raw: true })
+  await wait(() => $('tree').querySelector('.file-row input'))
+  $('tree').querySelector('.file-row input').click()
+  $('quick').checked = true
+  $('message').value = 'keep draft'
+  $('message').dispatchEvent(new w.Event('input'))
+  $('commit').click()
+  await wait(() => commits && $('total').textContent === '0')
+  assert.doesNotMatch($('toast').textContent, /请在当前会话中重新打开/)
+  assert.equal(opens, 1)
+  assert.equal(commits, 1)
+  assert.equal($('message').value, 'keep draft')
+})
 
 test('Copy absolute paths and errors through the panel, falling back to browser and manual copy', async t => {
   const repo = { id: 0, name: 'demo', root: '/work trees/demo' }

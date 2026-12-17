@@ -28,7 +28,11 @@ async function call({ name, arguments: args = {}, _meta: meta }) {
     }
     const panel = panels.get(args.session)
     if (name !== 'git_dock_ui' || !panel || panel.thread !== thread) {
-      throw new Error('面板会话无效，请在当前会话中重新打开 GitDock。')
+      const error = { isError: true, content: text('面板会话无效，请在当前会话中重新打开 GitDock。') }
+      if (name === 'git_dock_ui' && !panel && typeof args.session === 'string' && /^[a-f0-9]{64}$/.test(args.session)) {
+        error._meta = { 'git-dock/sessionExpired': true }
+      }
+      return error
     }
     const { op, data } = args
     if (!data || typeof data !== 'object' || Array.isArray(data) || JSON.stringify(data).length > 2_000_000) {
