@@ -1,6 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
+import { panelClient } from './panel-client.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { panelResource, resource } from '../plugins/git-dock/panel.mjs'
 import { conflictBlocks, createActivity } from '../plugins/git-dock/ui/extras.mjs'
@@ -189,6 +194,251 @@ test('Restore commit drafts by worktree and branch without an opt-in after reope
   assert.equal(restored.message.value, 'work in progress')
   restored.edit('')
   assert.equal((await reopen('/demo', 'main')).message.value, '')
+})
+
+test('Restore display preferences and drafts after restarting the server with an opaque panel origin', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'dock-preferences-'))
+  const root = join(home, 'repo')
+  mkdirSync(join(root, 'src'), { recursive: true })
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' })
+  git('init', '-b', 'main')
+  const sample = join(root, 'src/sample')
+  writeFileSync(sample, 'old\n')
+  git('add', '.')
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-m', 'initial')
+  writeFileSync(sample, 'new\n')
+  writeFileSync(join(root, '.git/info/exclude'), '*.tmp\n')
+  writeFileSync(join(root, 'ignored.tmp'), 'ignored')
+  let client
+  t.after(async () => {
+    await client?.close()
+    rmSync(home, { recursive: true, force: true })
+  })
+  async function launch() {
+    const server = client = panelClient(home, root)
+    const session = (await server.call({ name: 'open_git_dock', arguments: {} }))._meta['git-dock/session']
+    const saved = {}
+    const panel = await openPanel(t, async params => {
+      const response = await server.call(params)
+      if (params.arguments.op === 'preferences') {
+        if (response.isError) saved.error = response.content[0].text
+        else Object.assign(saved, params.arguments.data.changes)
+      }
+      return response
+    }, { raw: true, session })
+    panel.$('dialog').showModal = function () { this.open = true }
+    panel.$('dialog').close = function () { this.open = false }
+    await panel.wait(() => panel.$('workDiff').querySelector('.code'))
+    return { ...panel, saved }
+  }
+  const first = await launch()
+  const { w, $, wait } = first
+  assert.equal(w.location.origin, 'null')
+  assert.throws(() => w.localStorage.getItem('example'))
+  for (const id of ['byDirectory', 'byModule', 'showIgnored']) $(id).click()
+  await wait(() => $('tree').textContent.includes('ignored.tmp'))
+  $('tree').querySelector('.file-row input').click()
+  $('message').value = 'draft after restart'
+  $('message').dispatchEvent(new w.Event('input'))
+  $('workDiff').querySelector('.diff-modes button:last-child').click()
+  $('workDiff').querySelector('.diff-sync').click()
+  $('workDiff').querySelector('.diff-wrap').click()
+  $('tree').querySelector('.folder summary').click()
+  assert.equal($('tree').querySelector('.folder').open, false)
+  await wait(() => first.saved.folds?.length || first.saved.error)
+  assert.equal(first.saved.error, undefined)
+  $('filter').value = 'sample'
+  $('filter').dispatchEvent(new w.Event('input'))
+  assert.ok($('tree').querySelector('.folder').open)
+  $('language').value = 'en'
+  $('language').dispatchEvent(new w.Event('change'))
+  $('branch').click()
+  $('body').querySelector('.ref-star').click()
+  $('back').click()
+  const divider = $('work').querySelector('[role=separator]')
+  divider.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight' }))
+  const width = divider.getAttribute('aria-valuenow')
+  $('logTab').click()
+  await wait(() => $('historyFiles').querySelector('button'))
+  $('historyGrouping').value = 'flat'
+  $('historyGrouping').dispatchEvent(new w.Event('change'))
+  $('historyPreview').click()
+  await wait(() => $('historyDiff').querySelector('.code'))
+  $('detailResize').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowUp' }))
+  $('toggleRefs').click()
+  $('showAuthor').click()
+  $('hideDetail').click()
+  let closed = false
+  const send = w.parent.postMessage
+  w.parent.postMessage = message => {
+    if (message.id === 'teardown') closed = true
+    else return send(message)
+  }
+  w.dispatchEvent(new w.MessageEvent('message', {
+    source: w.parent, origin: 'https://host.example',
+    data: { jsonrpc: '2.0', method: 'ui/resource-teardown', id: 'teardown' }
+  }))
+  await wait(() => closed)
+  assert.equal(first.saved['log.showDetail'], false)
+  w.close()
+  await client.close()
+
+  const second = await launch()
+  const get = second.$
+  await second.wait(() => get('timeline').querySelector('.log-row'))
+  assert.equal(get('log').hidden, false)
+  assert.equal(get('toggleRefs').getAttribute('aria-expanded'), 'false')
+  assert.equal(get('showAuthor').checked, false)
+  assert.equal(get('inspect').hidden, true)
+  get('hideDetail').click()
+  await second.wait(() => get('historyDiff').querySelector('.code.split'))
+  assert.equal(get('historyGrouping').value, 'flat')
+  assert.equal(get('detailResize').getAttribute('aria-valuenow'), '50')
+  assert.equal(get('language').value, 'en')
+  assert.equal(get('work').querySelector('[role=separator]').getAttribute('aria-valuenow'), width)
+  get('workTab').click()
+  for (const id of ['byDirectory', 'byModule', 'showIgnored']) assert.ok(get(id).checked)
+  await second.wait(() => get('tree').textContent.includes('ignored.tmp'))
+  assert.equal(get('tree').querySelector('.folder').open, false)
+  assert.ok(get('workDiff').querySelector('.code.split.wrap.sync'))
+  assert.equal(get('message').value, 'draft after restart')
+  assert.equal(get('filter').value, '')
+  assert.equal(get('amendQuick').checked, false)
+  assert.equal(get('tree').querySelector('input:checked'), null)
+  get('branch').click()
+  assert.ok(get('body').querySelector('.ref-star[aria-pressed=true]'))
+  get('back').click()
+  get('collapse').click()
+  get('collapse').click()
+  await second.wait(() => second.saved.folds?.length === 0)
+})
+
+test('Migrate legacy settings when missing and prefer saved defaults over stale local data', async t => {
+  const old = new JSDOM('', { url: 'https://panel.example/' })
+  t.after(() => old.window.close())
+  const storage = old.window.localStorage
+  storage.setItem('git-desk.language', 'en')
+  storage.setItem('git-dock.diff.wrap', '1')
+  storage.setItem('git-dock.log.showHash', 'off')
+  storage.setItem('git-dock.update./demo', 'rebase')
+  storage.setItem('git-dock.draft.["/demo","main"]', 'stale draft')
+  const saved = {}
+  const repo = { id: 0, name: 'demo', root: '/demo' }
+  const { $, wait } = await openPanel(t, ({ op, data }) => {
+    if (op === 'preferences') {
+      Object.assign(saved, data.changes)
+      return { saved: true }
+    }
+    if (op === 'state') return {
+      ...repo, repoId: 0, repositories: [repo], revision: 'test', branch: 'main', head: 'abc',
+      files: [], remotes: [{ name: 'origin' }], remote: 'origin', upstream: 'origin/main', lists: [], refs: [],
+      preferences: { global: { language: 'auto' }, repository: { draft: '' } }
+    }
+    throw new Error(op)
+  }, { storage })
+  $('dialog').showModal = function () { this.open = true }
+  await wait(() => !$('update').disabled)
+  $('update').click()
+  assert.equal($('updateMode').value, 'rebase')
+  assert.equal($('language').value, 'auto')
+  assert.equal($('showHash').checked, false)
+  assert.equal($('message').value, '')
+  await wait(() => saved.update === 'rebase' && saved['diff.wrap'] && saved['log.showHash'] === false)
+  assert.ok(!('draft' in saved) && !('language' in saved))
+})
+
+test('Keep the active preview and keyboard focus through log search and virtual scrolling', async t => {
+  const repo = { id: 0, root: '/demo', name: 'demo' }
+  const rows = Array.from({ length: 130 }, (_, i) => ({
+    hash: i.toString(16).padStart(40, '0'), subject: 'topic ' + i, author: 'Dev',
+    date: '2026-01-01T00:00:00Z', parents: [], refs: ''
+  }))
+  const details = []
+  let finishSearch
+  const { w, $, wait } = await openPanel(t, ({ op, data }) => {
+    if (op === 'state') return {
+      ...repo, repositories: [repo], repoId: 0, revision: 'rev', branch: 'main', head: rows[0].hash,
+      files: [], lists: [], refs: [], remotes: []
+    }
+    if (op === 'log') {
+      if (!data.query) return { rows }
+      return new Promise(resolve => { finishSearch = resolve })
+    }
+    if (op === 'detail') {
+      details.push(data.hash)
+      return { message: data.hash, files: [{ path: 'sample', status: 'M' }] }
+    }
+    if (op === 'moduleRoots') return { roots: [] }
+    if (op === 'diff') return { patch: '@@ -1 +1 @@\n-old\n+new\n' }
+    throw new Error(op)
+  })
+  const key = (node, key, options) => node.dispatchEvent(new w.KeyboardEvent('keydown',
+    { key, bubbles: true, cancelable: true, ...options }))
+  const timeline = $('timeline')
+  const current = () => timeline.querySelector('[aria-current]')
+  const focused = () => w.document.activeElement
+  const selected = () => [...timeline.querySelectorAll('[aria-pressed=true]')].map(row => row.value)
+  await wait(() => $('branch').textContent === 'main')
+  $('logTab').click()
+  await wait(() => $('historyFiles').querySelector('button'))
+  assert.ok(timeline.querySelectorAll('.log-row').length < rows.length)
+  $('historyPreview').click()
+  await wait(() => $('historyDiff').querySelector('.code'))
+  const code = $('historyDiff').querySelector('.code')
+  code.scrollTop = 60
+  current().click()
+  assert.equal($('historyDiff').querySelector('.code'), code)
+  assert.equal(code.scrollTop, 60)
+  assert.deepEqual(details, [rows[0].hash])
+
+  current().focus()
+  $('hideDetail').click()
+  key(focused(), 'ArrowDown')
+  assert.ok($('inspect').hidden)
+  assert.deepEqual(details, [rows[0].hash])
+  $('hideDetail').click()
+  await wait(() => $('meta').textContent.includes(rows[1].hash))
+  const beforeRepeat = details.length
+  for (let i = 0; i < 4; i++) key(focused(), 'ArrowDown', { repeat: true })
+  assert.equal(focused().value, rows[5].hash)
+  await wait(() => $('meta').textContent.includes(rows[5].hash))
+  assert.deepEqual(details.slice(beforeRepeat), [rows[5].hash])
+
+  key(focused(), 'End')
+  assert.equal(focused(), current())
+  assert.equal(focused().value, rows.at(-1).hash)
+  key(focused(), 'ArrowDown')
+  assert.deepEqual(selected(), [rows.at(-1).hash])
+  key(focused(), 'ArrowUp', { shiftKey: true })
+  assert.deepEqual(selected(), rows.slice(-2).map(row => row.hash))
+  assert.equal($('compareCommits').disabled, false)
+  timeline.scrollTop -= 38 * 2
+  timeline.dispatchEvent(new w.Event('scroll'))
+  assert.equal(focused(), current())
+  key(focused(), 'ArrowDown', { shiftKey: true })
+  assert.deepEqual(selected(), [rows.at(-1).hash])
+  key(focused(), 'Home')
+  assert.equal(focused().value, rows[0].hash)
+  await wait(() => $('historyDiff').querySelector('.code'))
+  const preview = $('historyDiff').querySelector('.code')
+  const reads = details.length
+  const search = $('findCommit')
+  search.focus()
+  search.value = 'topic 0'
+  search.oninput()
+  assert.equal(focused(), search)
+  key(search, 'ArrowDown')
+  assert.equal(focused(), current())
+  await wait(() => finishSearch)
+  assert.equal(focused(), current())
+  finishSearch({ rows: [rows[0], rows[100]] })
+  await wait(() => timeline.querySelectorAll('.log-row').length === 2)
+  assert.equal(focused(), current())
+  assert.equal($('historyDiff').querySelector('.code'), preview)
+  assert.equal(details.length, reads)
+  key(focused(), 'ArrowDown')
+  assert.deepEqual(selected(), [rows[100].hash])
+  await wait(() => $('meta').textContent.includes(rows[100].hash))
 })
 
 test('Generate editable messages in the background, protecting drafts and rejecting stale replies', async t => {
@@ -850,6 +1100,49 @@ test('Complete push targets on the configured remote and auto-preview only the l
   await wait(() => $('body').textContent.includes('没有待推送的提交'))
   assert.equal(checks.length, 7)
   assert.equal($('push').dataset.state, undefined)
+})
+
+test('Open modal and floating dialogs without triggering the close tooltip', async t => {
+  const repo = { id: 0, name: 'sample', root: '/sample' }
+  const { w, $, wait } = await openPanel(t, ({ op }) => {
+    if (op === 'diff') return { patch: '@@ -1 +1 @@\n-old\n+new\n', layer: 'all' }
+    if (op === 'pluginUpdate') return { current: '1.0', local: true }
+    return {
+      ...repo, repositories: [repo], repoId: 0, revision: 'rev', branch: 'main', head: 'abc',
+      remotes: [{ name: 'origin' }], remote: 'origin', upstream: 'origin/main',
+      files: [{ path: 'sample', status: '.M', stamp: '1' }], lists: [], refs: []
+    }
+  })
+  const dialog = w.HTMLDialogElement.prototype
+  dialog.showModal = dialog.show = function () {
+    this.open = true
+    const initial = this.querySelector('[autofocus]') || this.querySelector('button')
+    initial.focus()
+  }
+  dialog.close = function () { this.open = false }
+  await wait(() => !$('update').disabled)
+  $('tree').querySelector('.file-row input').click()
+  for (const [button, title, close] of [
+    ['rollback', 'title', 'cancel'], ['pluginUpdates', 'updateTitle', 'closeUpdates'], ['push', 'title', 'cancel']
+  ]) {
+    $(button).click()
+    await delay(0)
+    assert.equal($('tooltip').hidden, true, button)
+    assert.equal(w.document.activeElement, $(title), button)
+    $(close).click()
+  }
+
+  $('update').click()
+  await delay(0)
+  assert.equal($('tooltip').hidden, true)
+  assert.equal(w.document.activeElement, $('updateMode'))
+
+  $('cancel').focus()
+  await wait(() => !$('tooltip').hidden && $('tooltip').textContent === $('cancel').dataset.tip)
+  $('updateMode').focus()
+  assert.equal($('tooltip').hidden, true)
+  $('cancel').dispatchEvent(new w.Event('pointerover', { bubbles: true }))
+  await wait(() => !$('tooltip').hidden && $('tooltip').textContent === $('cancel').dataset.tip)
 })
 
 test('Reopen a rejected push from the toolbar and require a new review after updating', async t => {

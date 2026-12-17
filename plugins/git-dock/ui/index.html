@@ -19,8 +19,8 @@
       <small id="branchSync"></small>
     </div>
     <nav>
-      <button id="workTab" aria-pressed="true" data-hint="查看工作区变更并提交"><i data-icon="commit"></i><span class="caption" data-i18n="提交"></span><small id="total">0</small></button>
-      <button id="shelfTab" data-hint="查看当前工作树的搁置和回滚备份" aria-pressed="false"><i data-icon="shelf"></i><span class="caption" data-i18n="搁置"></span></button>
+      <button id="workTab" aria-pressed="true" data-hint="查看工作区变更并提交"><span class="work-icon" aria-hidden="true"><i data-icon="commit"></i><span id="workDot" hidden></span></span><span class="caption" data-i18n="提交"></span></button>
+      <button id="shelfTab" data-hint="查看当前工作树的搁置" aria-pressed="false"><i data-icon="shelf"></i><span class="caption" data-i18n="搁置"></span></button>
       <button id="stashTab" data-hint="查看仓库共享的 Git Stash" aria-pressed="false"><i data-icon="archive"></i><span class="caption" data-i18n="储藏"></span></button>
       <button id="logTab" data-hint="查看提交历史、分支与标签" aria-pressed="false"><i data-icon="history"></i><span class="caption" data-i18n="日志"></span></button>
     </nav>
@@ -46,7 +46,7 @@
   </section>
   <main id="work">
     <aside>
-      <div class="pane-heading"><strong data-i18n="工作区变更"></strong><span class="grow"></span>
+      <div class="pane-heading"><strong data-i18n="工作区变更"></strong><small id="total" hidden></small><span class="grow"></span>
         <div id="groupingControl">
           <button id="grouping" data-hint="分组与显示" aria-controls="viewOptions" aria-expanded="false"><i data-icon="tree"></i><i data-icon="down"></i></button>
           <div id="viewOptions" role="group" aria-labelledby="grouping" hidden>
@@ -64,7 +64,7 @@
         <button id="shelve" data-hint="将勾选项搁置到当前工作树的 Shelf" disabled><i data-icon="shelve"></i></button>
         <button id="stash" data-hint="将勾选项存入仓库共享的 Git Stash" disabled><i data-icon="stash"></i></button>
         <span class="divider"></span>
-        <button id="rollback" class="danger" data-hint="先备份到搁置，再将勾选的已跟踪文件还原到 HEAD" disabled><i data-icon="undo"></i></button>
+        <button id="rollback" class="danger" data-hint="回滚所选变更" disabled><i data-icon="undo"></i></button>
       </div>
       <div class="search" id="fileSearch">
         <i data-icon="search"></i><input id="filter" type="search" data-placeholder="按文件名或路径筛选">
@@ -192,7 +192,7 @@
   <dialog id="updateDialog" aria-labelledby="updateTitle">
     <div class="row">
       <img width="24" height="24" src="/mark.svg" alt="">
-      <h2 id="updateTitle" data-i18n="关于与更新"></h2><span class="grow"></span>
+      <h2 id="updateTitle" tabindex="-1" autofocus data-i18n="关于与更新"></h2><span class="grow"></span>
       <button id="closeUpdates" data-hint="关闭"><i data-icon="close"></i></button>
     </div>
     <section class="plugin-version">
@@ -216,7 +216,7 @@
     </div>
   </dialog>
   <dialog id="dialog" aria-labelledby="title">
-    <div class="row"><h2 id="title"></h2><span class="grow"></span><button id="cancel" data-hint="关闭"><i data-icon="close"></i></button></div>
+    <div class="row"><h2 id="title" tabindex="-1" autofocus></h2><span class="grow"></span><button id="cancel" data-hint="关闭"><i data-icon="close"></i></button></div>
     <div id="body"></div>
     <div class="dialog-actions"><button id="back" class="outline"><i data-icon="close"></i><span data-i18n="取消"></span></button><button id="ok" class="primary"><i data-icon="check"></i><span></span></button></div>
   </dialog>

@@ -44,41 +44,21 @@ export function bindEditLines(content, sources, open, editLine) {
   }
 }
 
-class EditorMarker extends cm.GutterMarker {
-  constructor(value) {
+class ChangeMarker extends cm.GutterMarker {
+  constructor(check) {
     super()
-    this.value = value
+    this.check = check
   }
-  eq(other) { return this.value === other.value }
+  eq(other) { return this.check === other.check }
   toDOM() {
-    if (typeof this.value === 'string') return document.createTextNode(this.value)
     // A gutter owns its marker DOM until the old viewport has been retired.
     const label = el('label')
-    label.append(this.value)
+    label.append(this.check)
     return label
   }
 }
 
 const chunksChanged = update => cm.getChunks(update.startState)?.chunks !== cm.getChunks(update.state)?.chunks
-
-function originalNumbers() {
-  return cm.gutter({
-    class: 'cm-originalNumbers',
-    lineMarkerChange: chunksChanged,
-    lineMarker(view, line) {
-      const { chunks } = cm.getChunks(view.state)
-      const chunk = chunks.findLast(c => c.fromB <= line.from)
-      if (chunk && !chunk.inline && line.from < chunk.toB) return new EditorMarker('')
-      const delta = chunk ? chunk.left + chunk.removed - chunk.right - chunk.added : 0
-      return new EditorMarker(String(view.state.doc.lineAt(line.from).number + delta))
-    },
-    widgetMarker(view, widget, block) {
-      const chunk = cm.getChunks(view.state).chunks.find(c => c.fromB === block.from)
-      if (!chunk?.removed || chunk.inline) return
-      return new EditorMarker(Array.from({ length: chunk.removed }, (_, i) => chunk.left + i + 1).join('\n'))
-    }
-  })
-}
 
 function changeGutter(diffConfig, checks, split, left) {
   if (!checks) return []
@@ -86,7 +66,7 @@ function changeGutter(diffConfig, checks, split, left) {
     const { chunks } = cm.getChunks(view.state)
     if (!diffConfig.isSaved(chunks)) return null
     const i = chunks.findIndex(c => (left ? c.fromA : c.fromB) === pos && (c.added === 0) === deletion)
-    return i < 0 ? null : new EditorMarker(checks[i])
+    return i < 0 ? null : new ChangeMarker(checks[i])
   }
   return cm.gutter({
     class: 'cm-changeChecks',
@@ -183,7 +163,7 @@ export function createFileEditor({ path, text, original, changes, checks, line, 
       doc: previous?.doc || saved,
       selection: previous?.selection || { anchor },
       extensions: [
-        shared, split ? [] : originalNumbers(), cm.lineNumbers(), changeGutter(diffConfig, checks, split, false),
+        shared, cm.lineNumbers(), changeGutter(diffConfig, checks, split, false),
         cm.bracketMatching(), cm.history(),
         history ? cm.historyField.init(() => history) : [],
         cm.keymap.of([...cm.historyKeymap, ...cm.searchKeymap, ...cm.defaultKeymap, cm.indentWithTab]),

@@ -78,18 +78,10 @@ function lineChunk(a, b, range) {
   }
   // @codemirror/merge counts an empty side as one line. Without explicit edits it can hide
   // a whole deletion, a skipped long line or a change to the final newline.
-  let inline = false
-  if (removed < 10 && removed === Math.max(added, 1)) {
-    const length = toA - fromA - 1
-    if (skipped || !edits.length) {
-      edits = [new codeMirror.Change(0, length, 0, added ? toB - fromB - 1 : 0)]
-    } else {
-      // Match the merge view's unchanged-text threshold for the original-number gutter.
-      const deleted = edits.reduce((n, change) => n + change.toA - change.fromA, 0)
-      inline = length - deleted > 2 * removed
-    }
+  if (removed < 10 && removed === Math.max(added, 1) && (skipped || !edits.length)) {
+    edits = [new codeMirror.Change(0, toA - fromA - 1, 0, added ? toB - fromB - 1 : 0)]
   }
-  return Object.assign(new codeMirror.Chunk(edits, fromA, toA, fromB, toB, precise), range, { inline })
+  return Object.assign(new codeMirror.Chunk(edits, fromA, toA, fromB, toB, precise), range)
 }
 
 export function createEditorDiff(saved, changes) {

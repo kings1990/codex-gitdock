@@ -53,7 +53,7 @@ button:focus-visible, input[type=checkbox]:focus-visible, summary:focus-visible,
   outline: 2px solid var(--blue); outline-offset: -2px;
 }
 button[data-tip] { min-width: 32px; padding-inline: 6px; flex-shrink: 0; color: var(--icon); }
-button[data-tip] > .icon { width: 17px; height: 17px; }
+button[data-tip] > .icon, .work-icon > .icon { width: 17px; height: 17px; }
 button[data-tip] > * { pointer-events: none; }
 #tooltip {
   position: fixed; z-index: 10; pointer-events: none; max-width: min(310px, calc(100vw - 14px));
@@ -138,7 +138,12 @@ nav .caption { display: none; }
 nav button[aria-pressed=true]:enabled, .diff-modes button[aria-pressed=true]:enabled {
   color: var(--blue); background-color: var(--active); border-color: transparent;
 }
-nav small { background: #ffffff12; padding: 0 6px; color: inherit; border-radius: 12px; font-variant-numeric: tabular-nums; }
+.work-icon { display: inline-flex; position: relative; }
+#workDot {
+  position: absolute; top: -2px; right: -2px; width: 6px; height: 6px;
+  border-radius: 50%; background: #f5a623;
+}
+[data-theme=light] #workDot { background: #b85c00; }
 .actions { gap: 4px; }
 #push[data-state] { position: relative; color: var(--blue); }
 #push[data-state=success] { color: var(--green); }
@@ -182,6 +187,7 @@ aside, .detail-side { background: var(--surface); }
 aside { overflow: auto; }
 .detail-side { border-left: 1px solid var(--line); overflow: auto; }
 .pane-heading { flex: none; flex-wrap: wrap; min-height: 42px; padding: 0 10px 0 14px; gap: 2px; font-size: 14px; }
+#total { margin-left: 4px; font-variant-numeric: tabular-nums; }
 #groupingControl, #logOptions { position: relative; display: flex; }
 #grouping { gap: 2px; }
 #grouping .icon:last-child { width: 13px; }
@@ -379,15 +385,13 @@ main:has(.maximized) > :is(aside, .splitter),
 .file-editor .cm-editor :is(.cm-gutters, .cm-panels, .cm-button, .cm-textfield) {
   color: var(--muted); background: var(--surface); border-color: var(--line);
 }
-.file-editor .cm-editor :is(.cm-lineNumbers, .cm-originalNumbers) .cm-gutterElement {
+.file-editor .cm-editor .cm-lineNumbers .cm-gutterElement {
   min-width: 54px; padding: 0 10px 0 5px; font-size: 11px; text-align: right; white-space: pre;
 }
-.file-editor .cm-originalNumbers { border-right: 1px solid var(--line); }
 .file-editor .cm-changeChecks { min-width: 26px; }
 .file-editor .cm-changeChecks .cm-gutterElement { display: flex; justify-content: center; padding-top: 4px; }
 .file-editor .cm-changeChecks label { display: flex; }
 .file-editor .cm-changeChecks .cm-gutterElement:has(:checked) { box-shadow: inset 2px 0 var(--blue); }
-.file-editor .cm-originalNumbers .cm-gutterElement { overflow: hidden; }
 .file-editor .cm-deletedChunk:empty { display: none; }
 .file-editor .cm-editor.cm-merge-a .cm-changedLine, .file-editor .cm-editor .cm-deletedChunk { background: #dc425c24; }
 .file-editor .cm-editor.cm-merge-b .cm-changedLine { background: #28af6826; }
@@ -718,7 +722,6 @@ dialog:has(.ref-tree) { width: min(570px, 94vw); }
 @media (max-width: 365px) {
   header { padding-inline: 6px; gap: 4px; }
   .actions button[data-tip], nav button[data-tip] { min-width: 28px; padding-inline: 4px; }
-  #total { padding-inline: 3px; }
   #languageCode { display: none; }
 }
 @media (max-width: 325px) {

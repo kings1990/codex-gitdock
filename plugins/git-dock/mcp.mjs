@@ -4,6 +4,7 @@ import { openPanelWorkspace } from './workspace.mjs'
 import { isWrite } from './git.mjs'
 import { writeClipboard } from './clipboard.mjs'
 import { createUpdater } from './updates.mjs'
+import { readPreferences, savePreferences } from './preferences.mjs'
 import { icons, panelResource, resource, tools, version } from './panel.mjs'
 
 const panels = new Map()
@@ -20,7 +21,7 @@ async function call({ name, arguments: args = {}, _meta: meta }) {
       if (Object.keys(args).length) throw new Error('仓库由当前会话决定，不接受外部路径。')
       const key = randomBytes(32).toString('hex')
       if (panels.size >= 64) panels.delete(panels.keys().next().value)
-      panels.set(key, { thread, cwd: process.cwd() })
+      panels.set(key, { thread, cwd: process.cwd(), scopes: new Map() })
       return { content: text('请在 GitDock 面板内查看并确认操作。'), _meta: { [sessionKey]: key } }
     }
     if (name === 'git_dock_ui' && !args?.session) {
@@ -60,11 +61,13 @@ async function call({ name, arguments: args = {}, _meta: meta }) {
         throw err
       })
     }
+    if (op === 'preferences') return { content: [], _meta: { gitDock: await savePreferences(panel.scopes, data) } }
     const write = isWrite(op)
     if (write && installing) throw Error('GitDock 正在安装更新，请稍后重试。')
     if (write) writes++
     try {
       const result = await (await panel.workspace).execute(op, data)
+      if (['state', 'select', 'openWorktree'].includes(op)) result.preferences = await readPreferences(panel.scopes, result)
       return { content: [], _meta: { gitDock: result } }
     } finally {
       if (write) writes--

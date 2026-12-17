@@ -1,4 +1,5 @@
-import { hasConflictMarkers, mergeControls, preference } from './extras.mjs'
+import { hasConflictMarkers, mergeControls } from './extras.mjs'
+import { preference } from './preferences.mjs'
 import { t, localMessage } from './i18n.mjs'
 import { button, el, icon, setTip, toolButton } from './view.mjs'
 import { pushReview, pushTargetField } from './push.mjs'
@@ -147,7 +148,7 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     const choices = field('lineLayer', t('选择差异'), 'select')
     if (['.M', 'MM', 'AM', '??'].includes(file.status)) choices.add(new Option(t('暂存所选行'), 'work'))
     if (['M.', 'MM', 'A.', 'AM'].includes(file.status)) choices.add(new Option(t('取消暂存所选行'), 'index'))
-    if (file.status === '.M' && getState().head) choices.add(new Option(t('备份并回滚所选行'), 'rollback'))
+    if (file.status === '.M' && getState().head) choices.add(new Option(t('回滚所选行'), 'rollback'))
     if (!$('amendQuick').checked && ['.M', '??'].includes(file.status)) choices.add(new Option(t('提交所选行'), 'commit'))
     if (initialLayer) choices.value = initialLayer
     const message = field('lineMessage', t('提交信息'), 'textarea')
@@ -166,8 +167,8 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     })
     const body = el('div', 'pick-lines scroll')
     const count = el('span', 'hint')
-    box.append(note(file.path, 'target'), choices,
-      note(t('替换一行时请同时勾选删除行和新增行。完成后使用「提交暂存版本」。')), body, count, hint, message)
+    const instructions = note('')
+    box.append(note(file.path, 'target'), choices, instructions, body, count, hint, message)
     let seq = 0
     message.oninput = update
     function update() {
@@ -180,7 +181,10 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
       hunk = null
       const token = ++seq
       $('ok').querySelector('span').textContent = choices.selectedOptions[0].text
-      $('ok').className = choices.value === 'rollback' ? 'danger' : 'primary'
+      const rollback = choices.value === 'rollback'
+      $('ok').className = rollback ? 'danger' : 'primary'
+      instructions.textContent = rollback ? t('替换一行时请同时勾选删除行和新增行。此操作无法撤销。')
+        : t('替换一行时请同时勾选删除行和新增行。完成后使用「提交暂存版本」。')
       rows.clear()
       update()
       body.textContent = t('正在读取差异…')
@@ -873,8 +877,7 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     for (const [key, title] of [['ff', t('快进更新')], ['merge', t('确认合并')], ['rebase', t('确认变基')]]) {
       mode.add(new Option(title, key))
     }
-    const key = 'update.' + s.root
-    const last = preference(key)
+    const last = preference('update', undefined, s)
     if (['merge', 'rebase'].includes(last)) mode.value = last
     const remember = el('input')
     remember.type = 'checkbox'
@@ -884,7 +887,7 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     const options = el('div')
     const data = { confirmed: true, strategy: 'prompt' }
     const box = page(t('更新当前分支'), t('快进更新'), () => {
-      preference(key, remember.checked ? mode.value : '')
+      preference('update', remember.checked ? mode.value : '', s)
       perform('update', { ...data, mode: mode.value }, '正在更新…', retryPush)
     })
     box.append(note(s.upstream + ' → ' + s.branch, 'target'), note(t('只抓取上游远端。抓取全部远端请用「抓取」。')),
@@ -903,6 +906,7 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
       }
     }
     mode.onchange()
+    mode.focus()
   }
 
   async function treeDialog() {

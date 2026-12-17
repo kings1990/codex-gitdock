@@ -1,3 +1,5 @@
+import { flushPreferences } from './preferences.mjs'
+
 export function connect(setHostLocale, setTheme) {
   function applyContext(context) {
     if (context?.theme) setTheme(context.theme)
@@ -22,7 +24,7 @@ export function connect(setHostLocale, setTheme) {
       } else if (msg.method === 'ui/notifications/host-context-changed') {
         applyContext(msg.params)
       } else if (msg.method === 'ui/resource-teardown') {
-        send({ id: msg.id, result: {} })
+        Promise.resolve(flushPreferences()).then(() => send({ id: msg.id, result: {} }))
       } else if (!msg.method && pending.has(msg.id)) {
         if (event.origin && event.origin !== 'null') origin = event.origin
         const rpc = pending.get(msg.id)

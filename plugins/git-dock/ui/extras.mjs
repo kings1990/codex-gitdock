@@ -1,15 +1,6 @@
-import { el, button } from './view.mjs'
+import { el, button, setTip } from './view.mjs'
 import { t, localMessage } from './i18n.mjs'
-
-export function preference(key, value) {
-  try {
-    const storage = window.localStorage
-    const id = 'git-dock.' + key
-    if (value === undefined) return storage.getItem(id)
-    if (value) storage.setItem(id, value)
-    else storage.removeItem(id)
-  } catch { return null }
-}
+import { preference } from './preferences.mjs'
 
 export function installSplitters() {
   for (const aside of document.querySelectorAll('main > aside')) {
@@ -22,6 +13,7 @@ export function installSplitters() {
     aside.id = main.id + 'Sidebar'
     handle.tabIndex = 0
     handle.dataset.hint = '拖动或用左右方向键调整侧栏宽度，双击恢复默认'
+    setTip(handle, t(handle.dataset.hint))
     handle.setAttribute('role', 'separator')
     handle.setAttribute('aria-orientation', 'vertical')
     handle.setAttribute('aria-controls', aside.id)
@@ -45,7 +37,7 @@ export function installSplitters() {
     }
     function save(value) {
       preferred = value
-      preference(key, value || '')
+      preference(key, value)
       fit()
     }
     handle.addEventListener('pointerdown', e => {
@@ -142,11 +134,14 @@ export function windowRows(box, count, heightOrOffsets, render, top, after) {
     fragment.append(pad(offset(start)))
     for (let i = start; i < end; i++) render(fragment, i)
     fragment.append(pad(offset(count) - offset(end)))
-    const active = document.activeElement
-    const focus = box.contains(active) && active.closest('.file-row') && active.getAttribute('aria-label')
+    const active = box.contains(document.activeElement) ? document.activeElement : null
+    const focus = active?.closest('.file-row') && active.getAttribute('aria-label')
+    const commit = active?.matches('.log-row') && active.value
     box.replaceChildren(fragment)
     after?.()
-    if (focus) {
+    if (commit) {
+      box.querySelector('.log-row[value="' + commit + '"]')?.focus({ preventScroll: true })
+    } else if (focus) {
       const replacement = [...box.querySelectorAll('.file-row [aria-label]')].find(node => node.getAttribute('aria-label') === focus)
       replacement?.focus({ preventScroll: true })
     }

@@ -6,9 +6,15 @@ New to GitDock? See the README to [install the plugin](../README.md#install-the-
 
 ## Review changes
 
-Click a filename to preview its diff. Use checkboxes to select what to commit. Group files by folder or module, or use changelists to separate tasks.
+Click a filename to preview its diff. Double-click or press **Enter** to maximize it and **Esc** to return to the list. Use **↑ / ↓** to browse files and **Space** to toggle a checkbox. Browsing does not change what you commit.
+
+Group files by folder or module, or use changelists to separate tasks.
 
 In unified or side-by-side view, press **Ctrl+F / ⌘F** to search or use the toolbar to jump between hunks. Click working-tree code to edit it. Saving does not stage your edits.
+
+## Saved preferences
+
+GitDock remembers your last tab, grouping, diff view, and panel layout. Each worktree keeps its own collapsed folders, favorite branches, and optional update method. Commit message drafts are separate for each branch. Preferences and drafts are stored locally in plain text in `~/.config/git-dock/preferences.json`. Reopening the panel clears searches, filters, file selections, and Amend mode.
 
 ## Commit changes
 
@@ -22,7 +28,9 @@ Click the sparkle icon to generate a commit message with Codex. This sends selec
 
 Click the branch name at the top to find local branches, remote branches, and tags. Right-click a branch to compare or merge it. To set work aside, use **Shelve** to save a patch in the current worktree or **Stash** to use Git Stash.
 
-Selecting a branch in **History** filters the log without switching branches. Select a commit to inspect its files and diffs, or select several commits to cherry-pick them. To trace one file across renames, right-click it and choose **Show Git History**.
+**Roll back** discards selected changes without a backup. Newly added files stay on disk as untracked files.
+
+Selecting a branch in **History** filters the log without switching branches. Browse commits and diffs with **↑ / ↓**. To cherry-pick several commits, use **Shift + ↑ / ↓** for a range or **Ctrl / ⌘**-click individual commits. To trace one file across renames, right-click it and choose **Show Git History**.
 
 ## Remote sync
 

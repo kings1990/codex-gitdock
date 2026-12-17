@@ -196,6 +196,21 @@ function groupModules(files, roots) {
   })
 }
 
+export function bindListKeys(list, selector, select = node => node.click()) {
+  list.onkeydown = event => {
+    if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+    const row = event.target.closest(selector)
+    if (!row) return
+    event.preventDefault()
+    const rows = [...list.querySelectorAll(selector)].filter(node => !node.closest('details:not([open])'))
+    const next = rows[rows.indexOf(row) + (event.key === 'ArrowDown' ? 1 : -1)]
+    if (!next) return
+    next.focus()
+    select(next)
+  }
+}
+
 export function createReviewTree(tree, fold, bindFile) {
   fold.onclick = () => {
     const open = !tree.querySelector(':scope > details[open]')
@@ -738,13 +753,13 @@ export function createDiffSearch() {
     select(current + (event.shiftKey ? -1 : 1))
   }
 
-  function attach(rows) {
+  function attach(rows, focus = true) {
     sources = rows
     button.hidden = !sources.size
     if (!bar.hidden) {
       marked.clear()
       search(hits[current])
-      input.focus({ preventScroll: true })
+      if (focus) input.focus({ preventScroll: true })
     }
   }
   return { button, bar, attach }

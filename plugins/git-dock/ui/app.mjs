@@ -1,4 +1,4 @@
-import { el, icon, button, toolButton, setTip, installTips, createMenu, empty, displayPath, absolutePath, fileCaption, fileGroups, createReviewTree, fileIcon, fileBadge, parsePatch, codeView, bindChangeChecks, createDiffSearch, layout, graphSvg } from './view.mjs'
+import { el, icon, button, toolButton, setTip, installTips, createMenu, empty, displayPath, absolutePath, fileCaption, fileGroups, bindListKeys, createReviewTree, fileIcon, fileBadge, parsePatch, codeView, bindChangeChecks, createDiffSearch, layout, graphSvg } from './view.mjs'
 import { t, time, localMessage, initLanguage } from './i18n.mjs'
 import { connect } from './bridge.mjs'
 import { createUpdates } from './updates.mjs'
@@ -6,7 +6,8 @@ import { createOrganizer } from './organizer.mjs'
 import { renderRefTree, createBranchMenu, checkoutTarget } from './branches.mjs'
 import { createTools } from './tools.mjs'
 import { bindEditLines, createFileEditor } from './editor.mjs'
-import { createActivity, installSplitters, preference, windowRows } from './extras.mjs'
+import { createActivity, installSplitters, windowRows } from './extras.mjs'
+import { installPreferences, preference } from './preferences.mjs'
 
 const $ = id => document.getElementById(id)
 let startChoices, startError, suspended, notice
@@ -21,9 +22,8 @@ let visibleCommits = new Set()
 const logAuthors = new Set()
 const narrow = window.matchMedia?.('(max-width: 599px)')
 const compactHistory = window.matchMedia?.('(max-width: 899px)')
-let wrap = preference('diff.wrap') === '1'
-let sync = preference('diff.sync') === '1'
-let split = false, toastTimer, showDetail = true, limit = 150, logRef = 'HEAD'
+let preferencesReady = false, wrap, sync, split, showDetail
+let toastTimer, limit = 150, logRef = 'HEAD'
 let commits = [], more = false, activeCommit, activeDetail, activePath
 let logSeq = 0, detailSeq = 0, logPath
 const fileMenu = createMenu($('fileMenu'))
@@ -366,6 +366,11 @@ function renderState(previous, savedLayer) {
   $('branchSync').title = $('sync').title
   readIgnored()
   renderChanges(previous, savedLayer)
+  const total = workFiles.length
+  $('total').textContent = total
+  $('total').hidden = $('workDot').hidden = !total
+  const workTab = $('workTab')
+  setTip(workTab, total ? t('提交') + ' · ' + t('{0} 个文件有未提交的变更', total) : t(workTab.dataset.hint))
   if (mode === 'log') renderRefs()
 }
 
@@ -379,7 +384,6 @@ function renderChanges(previous, savedLayer) {
   workFiles = state.files.filter(f => !f.system || f.status !== '??')
   const file = workFiles.find(f => f.path === current && matchesFilter(f.path)) || workFiles.find(f => matchesFilter(f.path))
   current = file?.path || ''
-  $('total').textContent = workFiles.length
   const eligible = workFiles.filter(f => !f.reason).length
   const mixed = workFiles.filter(f => f.mixed && !f.system).length
   const readOnly = workFiles.length - eligible - mixed
@@ -404,11 +408,11 @@ function renderChanges(previous, savedLayer) {
 }
 
 function saveDraft(s, value) {
-  preference('draft.' + draftKey(s), value)
+  preference('draft', value, s)
 }
 
 function readDraft(s) {
-  return preference('draft.' + draftKey(s)) || ''
+  return preference('draft', undefined, s) || ''
 }
 
 function restoreWorkspace(next) {
@@ -425,7 +429,6 @@ function restoreWorkspace(next) {
     message: $('message').value, revision: state.revision, current,
     selection: new Map(selected)
   })
-  $('showIgnored').checked = false
   const draft = drafts.get(draftKey(next))
   $('message').value = draft?.message ?? readDraft(next)
   current = draft?.current ?? ''
@@ -441,7 +444,6 @@ function restoreWorkspace(next) {
   logSeq++
   detailSeq++
   diffSeq.clear()
-  normalFolds.clear()
   filterFolds.clear()
   logExpanded.clear()
   activeCommit = activeDetail = null
@@ -452,7 +454,7 @@ function restoreWorkspace(next) {
   commits = []
   more = false
   $('inspect').hidden = true
-  setHistoryPreview(false)
+  restoreHistoryPreview()
   for (const id of ['filter', 'findRef', 'findCommit', 'period', 'author']) $(id).value = ''
   for (const id of ['timeline', 'meta', 'historyFiles', 'historyDiff']) $(id).replaceChildren()
   $('tree').scrollTop = $('refs').scrollTop = 0
@@ -460,7 +462,7 @@ function restoreWorkspace(next) {
 
 function showStart(choices = [], disconnected = false) {
   if (state) {
-    tab('work')
+    tab('work', false)
     diffSeq.clear()
     ignoredSeq++
     if ($('dialog').open) $('dialog').close()
@@ -523,12 +525,20 @@ function applyState(next, task) {
     selected = new Map(keep.map(f => [f.path, selected.get(f.path)]))
   }
   if ($('dialog').classList.contains('floating') && $('dialog').open && !same) $('dialog').close()
+  if (state?.root !== next.root) {
+    normalFolds.clear()
+    for (const id of preference('folds', undefined, next) || []) normalFolds.add(id)
+  }
   state = next
   if (!['HEAD', '--all'].includes(logRef) && !state.refs.some(r => r.ref === logRef)) logRef = 'HEAD'
   renderState(same ? previous : null, task?.savedLayer)
   if ($('dialog').open && refreshBranchPicker) {
     if (previous?.root === next.root) refreshBranchPicker()
     else $('dialog').close()
+  }
+  if (!previous) {
+    const last = preference('tab')
+    if (last && last !== mode) return tab(last, false)
   }
   if (mode === 'log') loadLog(!!same)
   if (mode === 'shelf' || mode === 'stash') organizer.showSaved(mode, !!same)
@@ -589,6 +599,7 @@ async function refresh({ repoId = state?.repoId ?? 0, choice, treeId, renew = fa
     return
   }
   if (renew) pendingConflicts.clear()
+  if (!preferencesReady) restoreViewPreferences(next.preferences)
   if (next.choices) return showStart(next.choices)
   applyState(next)
 }
@@ -787,12 +798,21 @@ async function readIgnored() {
   renderTree()
 }
 
+function saveFolds() {
+  if (folded === normalFolds && state) preference('folds', [...folded], state)
+}
+
+function setFolded(id, closed) {
+  if (folded.has(id) === closed) return
+  if (closed) folded.add(id)
+  else folded.delete(id)
+  saveFolds()
+}
+
 function ignoredGroup() {
   const box = el('details', 'group')
   box.open = !folded.has('ignored')
-  box.ontoggle = () => {
-    if (box.isConnected) box.open ? folded.delete('ignored') : folded.add('ignored')
-  }
+  box.dataset.foldId = 'ignored'
   const summary = el('summary')
   const paths = ignored?.paths?.filter(p => match(p, $('filter').value)) || []
   summary.append(icon('right'), t('已忽略文件'), el('small', '', paths.length + ' · ' + t('只读')))
@@ -858,8 +878,6 @@ function showFileMenu(event, node, file) {
   item('newList', t('新建变更列表') + '…', 'listPlus', () => organizer.edit(), !writeLocked())
   item('shelve', t('搁置变更…'), 'shelve', () => organizer.park('shelve', files), canPark)
   item('stash', t('储藏变更…'), 'stash', () => organizer.park('stash', files), canPark)
-  menu.append(el('hr'))
-  item('refresh', t('刷新工作区'), 'refresh', () => $('refresh').click(), !$('refresh').disabled)
   fileMenu.open(node, event)
 }
 
@@ -908,17 +926,19 @@ function renderTree() {
     const row = el('div', 'file-row')
     if (virtual) row.style.setProperty('--depth', depth)
     row.classList.toggle('active', current === path)
-    const node = button(t('查看 {0}', path), null, () => {
+    const node = button(t('查看 {0}', path), null, () => open(narrow?.matches))
+    function open(full) {
       const viewer = $('workDiff')
-      if (current !== path || !viewer.querySelector('.diff-modes')) {
-        if (editor) return leaveEditor(() => node.click())
+      if (current !== path || !viewer.querySelector('.diff-header') || viewer.querySelector('.retry-diff')) {
+        if (editor) return leaveEditor(() => open(full))
         current = path
         container.querySelector('.active')?.classList.remove('active')
         row.classList.add('active')
         loadDiff(viewer, path)
       }
-      if (narrow?.matches) maximize(viewer, true)
-    })
+      if (full) maximize(viewer, true)
+    }
+    node.ondblclick = () => open(true)
     const label = file.renamedFrom ? file.renamedFrom + ' → ' + path : file.renamedTo ? path + ' → ' + file.renamedTo : ''
     node.title = (label || path) + (file.reason ? ' · ' + t(file.reason) : '')
     node.append(fileIcon(path), fileCaption(file, byDirectory, byModule, label))
@@ -932,7 +952,11 @@ function renderTree() {
     node.setAttribute('aria-haspopup', 'menu')
     row.oncontextmenu = event => showFileMenu(event, node, file)
     node.onkeydown = event => {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (event.isComposing) return
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        if (!event.repeat) open(true)
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
         moveWorkFile(event.key === 'ArrowDown' ? 1 : -1, path, true)
       } else if (event.key === ' ') {
@@ -1013,15 +1037,10 @@ function renderTree() {
         summary.onclick = event => {
           if (event.defaultPrevented) return
           event.preventDefault()
-          if (open) folded.add(id)
-          else folded.delete(id)
+          setFolded(id, open)
           renderTree()
         }
-      } else {
-        box.ontoggle = () => {
-          if (box.isConnected) box.open ? folded.delete(id) : folded.add(id)
-        }
-      }
+      } else box.dataset.foldId = id
       target.append(box)
     }, top ? 30 : 28)
     if (virtual && !open) return
@@ -1049,8 +1068,7 @@ function renderTree() {
       const paths = ignored?.paths?.filter(p => match(p, query)) || []
       append(container, parent => {
         const label = button(t('已忽略文件'), 'folder', () => {
-          if (folded.has('ignored')) folded.delete('ignored')
-          else folded.add('ignored')
+          setFolded('ignored', !folded.has('ignored'))
           renderTree()
         }, t('已忽略文件') + ' · ' + paths.length)
         parent.append(label)
@@ -1139,6 +1157,14 @@ function hunkNav(content, hunks) {
   return nav
 }
 
+let pendingEdit
+document.addEventListener('click', event => {
+  if (!pendingEdit && !editor) return
+  if (event.target.closest?.('#workDiff :is(.code, .file-editor, button)')) return
+  pendingEdit = null
+  if (editor && !editor.dirty && !editor.saving) finishEdit()
+}, true)
+
 function finishEdit() {
   const active = editor
   editor = null
@@ -1197,7 +1223,7 @@ async function loadDiff(container, path, hash, previousPath, source) {
     }
     const hunkAction = !hash && workbench.attachDiff(actions, target, layer,
       value => loadDiff(container, path, null, null, value))
-    let pane, checks, opening = false
+    let pane, checks
     const canEdit = editable && target?.regular && !target.system && (!target.reason || target.mixed)
     const editLine = canEdit && (lines.find(l => l.type === 'add')?.right || lines.find(l => l.right)?.right)
     if (canEdit && !editLine) {
@@ -1207,16 +1233,18 @@ async function loadDiff(container, path, hash, previousPath, source) {
       actions.append(edit)
     }
     async function openEditor(line, column = 0, top) {
-      if (opening || editor || writeLocked()) return
+      if (pendingEdit?.header === header || editor || writeLocked()) return
       const { revision } = state
       const files = [{ path, stamp: target.stamp }]
-      opening = true
+      const opening = pendingEdit = { header }
       header.setAttribute('aria-busy', 'true')
       try {
         const { text, original, token } = await api('editFile', { revision, files, layer, patchId })
-        if (diffSeq.get(container) !== seq || revision !== state.revision || writeLocked() || editor || mode !== 'work' || $('dialog').open) return
+        if (pendingEdit !== opening || diffSeq.get(container) !== seq || revision !== state.revision ||
+            writeLocked() || editor || mode !== 'work' || $('dialog').open) return
         fileMenu.close()
         const preview = [...actions.children]
+        const scroll = [...container.querySelectorAll('.code, .column')].map(({ scrollTop, scrollLeft }) => ({ scrollTop, scrollLeft }))
         const bar = container.querySelector('.diff-base')
         const count = bar.querySelector('.change-count')
         pane = editor = createFileEditor({
@@ -1231,7 +1259,8 @@ async function loadDiff(container, path, hash, previousPath, source) {
         pane.restore = () => {
           pane = null
           actions.replaceChildren(...preview)
-          changeMode(split)
+          changeMode(split, false)
+          container.querySelectorAll('.code, .column').forEach((node, i) => Object.assign(node, scroll[i]))
         }
         bar.replaceChildren(bar.firstChild, pane.nav, pane.status)
         if (count) pane.status.before(count)
@@ -1239,11 +1268,12 @@ async function loadDiff(container, path, hash, previousPath, source) {
         container.replaceChildren(header, bar, pane.host)
         updateOptions()
       } catch (err) {
+        if (pendingEdit !== opening) return
         if (pane) finishEdit()
         if (diffSeq.get(container) === seq) notify(err.message, true)
       } finally {
-        opening = false
-        header.removeAttribute('aria-busy')
+        if (pendingEdit === opening) pendingEdit = null
+        if (pendingEdit?.header !== header) header.removeAttribute('aria-busy')
       }
     }
     const modes = el('div', 'diff-modes')
@@ -1251,13 +1281,13 @@ async function loadDiff(container, path, hash, previousPath, source) {
     const find = createDiffSearch()
     const wrapButton = toolButton(t('自动换行'), 'wrap', () => {
       wrap = !wrap
-      preference('diff.wrap', wrap ? '1' : '')
+      preference('diff.wrap', wrap)
       updateOptions()
     })
     wrapButton.className = 'diff-wrap'
     const syncButton = toolButton(t('同步横向滚动'), 'sync', () => {
       sync = !sync
-      preference('diff.sync', sync ? '1' : '')
+      preference('diff.sync', sync)
       updateOptions()
     })
     syncButton.className = 'diff-sync'
@@ -1273,7 +1303,8 @@ async function loadDiff(container, path, hash, previousPath, source) {
     }
     actions.append(el('b', 'positive', '+' + plus), el('b', 'negative', '−' + minus), find.button, wrapButton, syncButton, modes)
     header.append(actions)
-    function changeMode(value) {
+    function changeMode(value, focusSearch = true) {
+      if (split !== value) preference('diff.split', value)
       split = value
       pressed(one, !value)
       pressed(two, value)
@@ -1303,7 +1334,7 @@ async function loadDiff(container, path, hash, previousPath, source) {
       if (hunks.length > 1) bar.firstChild.after(hunkNav(content, hunks))
       container.replaceChildren(header, find.bar, bar, lines.length ? content : el('div', 'empty', t('没有可显示的文本差异')))
       updateOptions()
-      find.attach(sources)
+      find.attach(sources, focusSearch)
       if (truncated) container.append(el('div', 'banner', t('仅预览前 3,500 行或 24 万字符，统计不完整。')))
     }
     changeMode(split)
@@ -1323,7 +1354,7 @@ function selectLogRef(ref, fromPicker = false, path) {
   logRef = ref
   pickAnchor = null
   logPath = path
-  setHistoryPreview(!!path)
+  restoreHistoryPreview()
   if (path) showDetail = true
   limit = 150
   activeCommit = null
@@ -1412,22 +1443,28 @@ $('clearPicked').onclick = () => {
 $('compareCommits').onclick = () => workbench.compareCommits([...picked.values()])
 $('pickCommit').onclick = $('pickMany').onclick = () => workbench.pickCommits([...picked.values()], activeDetail)
 
+function clearLogPreview() {
+  $('log').classList.remove('detail-only')
+  maximize($('historyDiff'), false)
+  detailSeq++
+  activeDetail = null
+  $('inspect').hidden = true
+  $('inspect').removeAttribute('aria-busy')
+  diffSeq.delete($('historyDiff'))
+  $('historyDiff').replaceChildren()
+}
+
 async function loadLog(keepScroll = false, append = false) {
   commitMenu.close()
   window.clearTimeout(searchTimer)
   const seq = ++logSeq
   const box = $('timeline')
   if (!keepScroll) {
-    $('log').classList.remove('detail-only')
-    maximize($('historyDiff'), false)
-    detailSeq++
+    clearLogPreview()
     commits = []
     visibleCommits.clear()
     updatePicked()
     more = false
-    $('inspect').hidden = true
-    diffSeq.delete($('historyDiff'))
-    $('historyDiff').replaceChildren()
     box.onscroll = null
     box.resizeObserver?.disconnect()
     box.replaceChildren(el('div', 'empty', t('正在读取历史…')))
@@ -1450,6 +1487,8 @@ async function loadLog(keepScroll = false, append = false) {
     if (seq === logSeq) {
       box.onscroll = null
       box.resizeObserver?.disconnect()
+      clearLogPreview()
+      commits = []
       visibleCommits.clear()
       updatePicked()
       empty(box, localMessage(err.message), '', 'history')
@@ -1459,7 +1498,7 @@ async function loadLog(keepScroll = false, append = false) {
 
 function drawLog({ keepDetail = false, instant = false } = {}) {
   const query = $('findCommit').value
-  const rows = instant ? commits.filter(c => match([c.subject, c.hash, c.author, c.refs].join(' '), query)) : commits
+  const rows = instant ? commits.filter(c => [c.subject, c.hash, c.author, c.refs].some(value => match(value, query))) : commits
   commitMenu.close()
   visibleCommits = new Set(rows.map(row => row.hash))
   if (!visibleCommits.has(pickAnchor)) pickAnchor = null
@@ -1468,14 +1507,13 @@ function drawLog({ keepDetail = false, instant = false } = {}) {
   const showGraph = !logPath && !filtered
   const { graph, width } = showGraph ? layout(commits) : {}
   const box = $('timeline')
-  const scroll = box.scrollTop
+  const focused = box.contains(document.activeElement) && document.activeElement.value
+  const scroll = instant ? 0 : box.scrollTop
   box.onscroll = null
   box.resizeObserver?.disconnect()
   box.replaceChildren()
   if (!rows.length) {
-    $('log').classList.remove('detail-only')
-    maximize($('historyDiff'), false)
-    $('inspect').hidden = true
+    clearLogPreview()
     const none = logPath ? t('该文件暂无提交记录') : t('暂无提交')
     empty(box, instant ? t('正在读取历史…') : filtered ? t('没有匹配的提交') : none, '', 'history')
     return
@@ -1499,8 +1537,20 @@ function drawLog({ keepDetail = false, instant = false } = {}) {
       pickAnchor = c.hash
     }
     selectedRow = picked.has(c.hash) ? c : rows.find(r => picked.has(r.hash)) || c
-    showDetail = true
-    selectCommit(selectedRow)
+    selectCommit(selectedRow, { keepDetail: true, repeat: event.repeat })
+    syncCommitSelection()
+    updatePicked()
+  }
+  const rowHeight = 38
+  function focusRow(index) {
+    const selector = '.log-row[value="' + rows[index].hash + '"]'
+    if (!box.querySelector(selector) && box.onscroll) {
+      box.scrollTop = index * rowHeight
+      box.onscroll()
+    }
+    const node = box.querySelector(selector)
+    node?.focus({ preventScroll: true })
+    node?.scrollIntoView?.({ block: 'nearest' })
   }
   function rowAt(parent, index) {
     if (index === rows.length) {
@@ -1531,7 +1581,16 @@ function drawLog({ keepDetail = false, instant = false } = {}) {
     row.setAttribute('aria-haspopup', 'menu')
     row.oncontextmenu = event => showCommitMenu(event, row, c)
     row.onkeydown = event => {
-      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+      if (event.isComposing) return
+      const moves = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: rows.length - 1 }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && Object.hasOwn(moves, event.key)) {
+        event.preventDefault()
+        const next = moves[event.key]
+        if (!rows[next] || next === index) return
+        if (event.shiftKey) pickAnchor ||= c.hash
+        selectRow(next, event)
+        focusRow(next)
+      } else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
         event.preventDefault()
         showCommitMenu(event, row, c)
       } else if ((event.key === ' ' || event.key === 'Enter') && (event.ctrlKey || event.metaKey || event.shiftKey)) {
@@ -1541,34 +1600,42 @@ function drawLog({ keepDetail = false, instant = false } = {}) {
     }
     row.onclick = event => selectRow(index, event)
     row.ondblclick = () => {
+      if (!showDetail) {
+        showDetail = true
+        selectCommit(c)
+      }
       $('log').classList.toggle('detail-only')
       if (!compactHistory?.matches) previewHistoryFile()
     }
     parent.append(row)
   }
   const count = rows.length + (more && !instant ? 1 : 0)
-  if (count > 100) windowRows(box, count, 38, rowAt, scroll)
+  if (count > 100) windowRows(box, count, rowHeight, rowAt, scroll)
   else {
     for (let i = 0; i < count; i++) rowAt(box, i)
     box.scrollTop = scroll
   }
-  if (keepDetail && selectedRow && selectedRow.hash === activeCommit?.hash && !$('inspect').hidden) {
-    activeCommit = selectedRow
-  } else if (selectedRow) selectCommit(selectedRow)
+  selectCommit(selectedRow, { keepDetail })
+  if (focused && visibleCommits.has(focused)) focusRow(rows.findIndex(c => c.hash === focused))
 }
 
-async function selectCommit(c) {
+async function selectCommit(c, { keepDetail = false, repeat = false } = {}) {
+  const same = activeCommit?.hash === c.hash
+  if (!same) activePath = c.path || ''
+  activeCommit = c
+  const inspect = $('inspect')
+  if (keepDetail && same && showDetail && !inspect.hidden && (activeDetail || inspect.hasAttribute('aria-busy'))) return
   const seq = ++detailSeq
   diffSeq.delete($('historyDiff'))
   maximize($('historyDiff'), false)
-  if (activeCommit?.hash !== c.hash) activePath = c.path || ''
-  activeCommit = c
-  syncCommitSelection()
-  updatePicked()
   pressed($('hideDetail'), showDetail)
-  $('inspect').hidden = !showDetail
-  if (!showDetail) return
+  inspect.hidden = !showDetail
   activeDetail = null
+  if (!showDetail) {
+    inspect.removeAttribute('aria-busy')
+    return
+  }
+  inspect.setAttribute('aria-busy', 'true')
   const viewer = $('historyDiff')
   viewer.replaceChildren()
   $('historyPreview').disabled = $('historyGrouping').disabled = $('historyFold').disabled = true
@@ -1582,6 +1649,10 @@ async function selectCommit(c) {
   }
   message(t('正在加载…'))
   try {
+    if (repeat) {
+      await new Promise(resolve => window.setTimeout(resolve, 90))
+      if (seq !== detailSeq) return
+    }
     const detail = await api('detail', { hash: c.hash })
     if (seq !== detailSeq || !viewer.isConnected) return
     const actions = toolButton(t('历史操作'), 'layers', () => workbench.historyActions(c, detail, activePath))
@@ -1604,7 +1675,13 @@ async function selectCommit(c) {
     if (!viewer.hidden) previewHistoryFile()
   } catch (err) {
     if (seq === detailSeq && viewer.isConnected) message(localMessage(err.message))
+  } finally {
+    if (seq === detailSeq) inspect.removeAttribute('aria-busy')
   }
+}
+
+function restoreHistoryPreview() {
+  setHistoryPreview(!!logPath || (!compactHistory?.matches && !!preference('log.preview')))
 }
 
 function setHistoryPreview(open) {
@@ -1622,29 +1699,34 @@ function previewHistoryFile(full = false) {
 }
 
 $('historyPreview').onclick = () => {
-  if (compactHistory?.matches || $('historyDiff').hidden) return previewHistoryFile(compactHistory?.matches)
+  if (compactHistory?.matches) return previewHistoryFile(true)
+  preference('log.preview', $('historyDiff').hidden)
+  if ($('historyDiff').hidden) return previewHistoryFile()
   $('log').classList.remove('detail-only')
   setHistoryPreview(false)
 }
 
+function selectHistoryFile(node, full = false) {
+  if (activePath !== node.value) {
+    $('historyFiles').querySelector('.active')?.classList.remove('active')
+    node.classList.add('active')
+    activePath = node.value
+    $('historyDiff').replaceChildren()
+  }
+  previewHistoryFile(full)
+}
+
+bindListKeys($('historyFiles'), '.file-row button', selectHistoryFile)
 const drawHistoryFiles = createReviewTree($('historyFiles'), $('historyFold'), (node, file) => {
   activePath ||= file.path
+  node.value = file.path
   node.classList.toggle('active', activePath === file.path)
-  function select(full) {
-    if (activePath !== file.path) {
-      $('historyFiles').querySelector('.active')?.classList.remove('active')
-      node.classList.add('active')
-      activePath = file.path
-      $('historyDiff').replaceChildren()
-    }
-    previewHistoryFile(full)
-  }
-  node.onclick = () => select(compactHistory?.matches)
-  node.ondblclick = () => select(true)
+  node.onclick = () => selectHistoryFile(node, compactHistory?.matches)
+  node.ondblclick = () => selectHistoryFile(node, true)
   node.onkeydown = event => {
     if (event.key !== 'Enter') return
     event.preventDefault()
-    if (!event.repeat) select(true)
+    if (!event.repeat) selectHistoryFile(node, true)
   }
 })
 
@@ -1667,7 +1749,10 @@ async function historyFiles() {
   drawHistoryFiles(detail.files, grouping.value, state.name, detail.roots)
   if (reveal) $('historyFiles').querySelector('.active')?.scrollIntoView?.({ block: 'nearest' })
 }
-$('historyGrouping').onchange = historyFiles
+$('historyGrouping').onchange = () => {
+  preference('log.grouping', $('historyGrouping').value)
+  historyFiles()
+}
 
 function modal(title, confirm, action, confirmClass = 'primary') {
   branchMenu.close()
@@ -1886,8 +1971,9 @@ function submit(both) {
   workbench.review(both, op)
 }
 
-function tab(next) {
+function tab(next, remember = true) {
   if (!state) return
+  if (remember && next !== mode) preference('tab', next)
   maximize($('workDiff'), false)
   maximize($('historyDiff'), false)
   $('log').classList.remove('detail-only')
@@ -1906,7 +1992,7 @@ function tab(next) {
   $('saved').hidden = mode !== 'shelf' && mode !== 'stash'
   organizer.showSaved(mode)
   if (mode === 'log') {
-    setHistoryPreview(!!logPath)
+    restoreHistoryPreview()
     renderRefs()
     loadLog()
   }
@@ -1958,6 +2044,15 @@ $('message').onkeydown = e => {
     submit(false)
   }
 }
+$('filter').onkeydown = $('findCommit').onkeydown = event => {
+  if (event.key !== 'ArrowDown' || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  const row = event.target === $('filter')
+    ? [...$('tree').querySelectorAll('.file-row button')].find(node => !node.closest('details:not([open])'))
+    : $('timeline').querySelector('.log-row')
+  if (!row) return
+  event.preventDefault()
+  row.focus()
+}
 $('filter').oninput = () => {
   filterFolds.clear()
   $('tree').scrollTop = 0
@@ -1980,20 +2075,23 @@ function updateTreeToggle() {
   setTip(node, tip)
   node.replaceChildren(icon(collapse ? 'collapse' : 'expand'))
 }
-$('tree').addEventListener('toggle', event => {
-  if (event.target.parentElement === $('tree')) updateTreeToggle()
+$('tree').addEventListener('toggle', ({ target }) => {
+  if (target.dataset.foldId) setFolded(target.dataset.foldId, !target.open)
+  if (target.parentElement === $('tree')) updateTreeToggle()
 }, true)
 $('collapse').onclick = () => {
   const open = !hasOpenGroup()
   if (open) folded.clear()
   if (virtualGroups) {
     if (!open) for (const id of virtualGroups) folded.add(id)
+    saveFolds()
     return renderTree()
   }
-  for (const node of $('tree').querySelectorAll('details')) {
+  for (const node of $('tree').querySelectorAll('details[data-fold-id]')) {
     node.open = open
-    node.ontoggle?.()
+    if (!open) folded.add(node.dataset.foldId)
   }
+  saveFolds()
   updateTreeToggle()
 }
 function showViewOptions(open) {
@@ -2014,18 +2112,21 @@ document.addEventListener('keydown', e => {
   $('grouping').focus()
 })
 window.addEventListener('blur', () => showViewOptions(false))
-$('byDirectory').onchange = $('byModule').onchange = renderTree
-$('showIgnored').onchange = () => { readIgnored(); renderTree() }
+const refsKey = () => compactHistory?.matches ? 'log.compactRefs' : 'log.showRefs'
+function restoreRefs() {
+  showRefs(preference(refsKey()) ?? !compactHistory?.matches)
+}
 function showRefs(open) {
   $('log').classList.toggle('refs-hidden', !open)
   $('toggleRefs').setAttribute('aria-expanded', String(open))
 }
 $('toggleRefs').onclick = () => {
   $('log').classList.remove('detail-only')
-  showRefs($('log').classList.contains('refs-hidden'))
+  const open = $('log').classList.contains('refs-hidden')
+  preference(refsKey(), open)
+  showRefs(open)
 }
-showRefs(!compactHistory?.matches)
-compactHistory?.addEventListener?.('change', e => showRefs(!e.matches))
+compactHistory?.addEventListener?.('change', restoreRefs)
 
 function showColumns(open) {
   $('columnOptions').hidden = !open
@@ -2036,20 +2137,42 @@ $('columns').onclick = () => showColumns($('columnOptions').hidden)
 for (const type of ['click', 'focusin']) document.addEventListener(type, event => {
   if (!$('columnOptions').hidden && !$('logOptions').contains(event.target)) showColumns(false)
 }, true)
-for (const id of ['showAuthor', 'showTime', 'showHash']) {
-  const field = $(id)
-  const key = 'log.' + id
-  field.checked = preference(key) !== 'off'
-  const apply = () => $('timeline').classList.toggle('hide-' + id.slice(4).toLowerCase(), !field.checked)
-  field.onchange = () => { preference(key, field.checked ? '' : 'off'); apply() }
-  apply()
+function restoreViewPreferences(snapshot) {
+  preferencesReady = true
+  installPreferences(snapshot, request, () => notify('无法读写偏好设置，重启后可能无法恢复。请检查 ~/.config/git-dock/preferences.json。', true))
+  language.apply()
+  installSplitters()
+  wrap = preference('diff.wrap') ?? false
+  sync = preference('diff.sync') ?? false
+  split = preference('diff.split') ?? false
+  for (const id of ['byDirectory', 'byModule', 'showIgnored']) {
+    const field = $(id)
+    field.checked = preference('work.' + id) ?? false
+    field.onchange = () => {
+      preference('work.' + id, field.checked)
+      if (id === 'showIgnored') readIgnored()
+      renderTree()
+    }
+  }
+  restoreRefs()
+  showDetail = preference('log.showDetail') ?? true
+  pressed($('hideDetail'), showDetail)
+  $('historyGrouping').value = preference('log.grouping') || 'module'
+  for (const id of ['showAuthor', 'showTime', 'showHash']) {
+    const field = $(id)
+    const key = 'log.' + id
+    field.checked = preference(key) ?? true
+    const apply = () => $('timeline').classList.toggle('hide-' + id.slice(4).toLowerCase(), !field.checked)
+    field.onchange = () => { preference(key, field.checked); apply() }
+    apply()
+  }
 }
 $('findRef').oninput = renderRefs
 $('findCommit').oninput = () => {
   logSeq++
   window.clearTimeout(searchTimer)
-  drawLog({ instant: true })
-  searchTimer = window.setTimeout(() => loadLog(), 250)
+  drawLog({ instant: true, keepDetail: true })
+  searchTimer = window.setTimeout(() => loadLog(true), 250)
 }
 $('author').onchange = $('period').onchange = () => loadLog()
 $('hideDetail').onclick = () => {
@@ -2058,8 +2181,9 @@ $('hideDetail').onclick = () => {
     return
   }
   showDetail = !showDetail
+  preference('log.showDetail', showDetail)
   pressed($('hideDetail'), showDetail)
-  drawLog()
+  if (visibleCommits.has(activeCommit?.hash)) selectCommit(activeCommit)
 }
 
 let pressedCheck, resumeProbe
@@ -2139,7 +2263,7 @@ document.addEventListener('keydown', event => {
       action.click()
     } else if (key === 'escape' && viewer.classList.contains('maximized')) {
       maximize(viewer, false)
-      if (compact || mode === 'log') $(mode === 'work' ? 'tree' : 'historyFiles').querySelector('.active button, button.active')?.focus()
+      $(mode === 'work' ? 'tree' : 'historyFiles').querySelector('.active button, button.active')?.focus()
     } else if (key === 'escape' && $('log').classList.contains('detail-only')) $('log').classList.remove('detail-only')
     else return
   } else if (command && key === 'k' && !event.shiftKey) {
@@ -2181,7 +2305,6 @@ function changeLanguage() {
   if (mode === 'shelf' || mode === 'stash') organizer.showSaved(mode, true)
 }
 
-installSplitters()
 installTips()
 const systemLight = window.matchMedia?.('(prefers-color-scheme: light)')
 let hostTheme
@@ -2191,5 +2314,6 @@ function setTheme(theme) {
 }
 systemLight?.addEventListener?.('change', () => setTheme())
 setTheme()
-const { request, reconnect } = connect(initLanguage(changeLanguage), setTheme)
+const language = initLanguage(changeLanguage)
+const { request, reconnect } = connect(language.setHostLocale, setTheme)
 refresh()

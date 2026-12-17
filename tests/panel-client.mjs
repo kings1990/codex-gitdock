@@ -23,9 +23,10 @@ export function panelClient(home, cwd) {
     if (message.error) reject(new Error(message.error.message))
     else resolve(message.result)
   })
-  child.on('exit', () => {
+  const closed = new Promise(resolve => child.on('exit', () => {
     for (const { reject } of pending.values()) reject(new Error('Panel server exited'))
-  })
+    resolve()
+  }))
   function send(method, params = {}) {
     return new Promise((resolve, reject) => {
       pending.set(++id, { resolve, reject })
@@ -35,5 +36,9 @@ export function panelClient(home, cwd) {
   function call(params, threadId = 'thread-a') {
     return send('tools/call', { ...params, _meta: { ...params._meta, threadId } })
   }
-  return { send, call, close: () => child.stdin.end() }
+  function close() {
+    child.stdin.end()
+    return closed
+  }
+  return { send, call, close }
 }

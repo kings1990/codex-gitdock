@@ -205,7 +205,7 @@ test('Open registered worktrees and protect the main worktree and those with cha
   await assert.rejects(ws.execute('state', { repoId: other.repoId }))
 })
 
-test('Roll back selected lines, restore the shelf independently and detect external edits', async t => {
+test('Roll back only selected lines without shelving and detect external edits', async t => {
   const { repo, run, write, read, select, git } = await project(t)
   const { fingerprint } = await repo.state()
   assert.ok(fingerprint)
@@ -218,9 +218,8 @@ test('Roll back selected lines, restore the shelf independently and detect exter
   await run('rollbackLines', data)
   assert.equal(read('a'), 'one\ntwo\nthree\nkeep\n')
   assert.equal(git('diff', '--cached'), '')
-  const { entries } = await repo.execute('saved', { kind: 'shelf' })
-  await run('restore', { kind: 'shelf', id: entries[0].id })
-  assert.equal(read('a'), 'one\nadded\ntwo\nthree\nkeep\n')
+  assert.deepEqual((await repo.execute('saved', { kind: 'shelf' })).entries, [])
+  assert.equal(git('stash', 'list'), '')
 })
 
 test('Cancel only safe phases of the selected job and allow writes after it finishes', async t => {
