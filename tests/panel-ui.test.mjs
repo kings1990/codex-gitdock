@@ -130,6 +130,8 @@ async function openPanel(t, call, { raw = false, session = 'example', storage } 
     runScripts: 'dangerously',
     pretendToBeVisual: true,
     beforeParse(win) {
+      win.HTMLDialogElement.prototype.showModal = function () { this.open = true }
+      win.HTMLDialogElement.prototype.close = function () { this.open = false }
       if (storage) Object.defineProperty(win, 'localStorage', { value: storage })
       const parent = {
         async postMessage({ method, id, params }) {
@@ -161,6 +163,15 @@ async function openPanel(t, call, { raw = false, session = 'example', storage } 
     assert.ok(check(), String(check))
   }
   return { w, $, wait }
+}
+
+function editSettings($, section, change) {
+  $($('start').hidden ? 'settings' : 'startSettings').click()
+  assert.ok($('settingsDialog').open)
+  $(section + 'SettingsTab').click()
+  change($('settingsForm').elements)
+  $('saveSettings').click()
+  assert.ok(!$('settingsDialog').open)
 }
 
 const expired = {
@@ -241,8 +252,11 @@ test('Restore display preferences and drafts after restarting the server with an
   $('message').value = 'draft after restart'
   $('message').dispatchEvent(new w.Event('input'))
   $('workDiff').querySelector('.diff-modes button:last-child').click()
-  $('workDiff').querySelector('.diff-sync').click()
-  $('workDiff').querySelector('.diff-wrap').click()
+  editSettings($, 'diff', fields => {
+    fields['diff.sync'].click()
+    fields['diff.wrap'].click()
+    assert.ok(fields['diff.sync'].disabled)
+  })
   $('tree').querySelector('.folder summary').click()
   assert.equal($('tree').querySelector('.folder').open, false)
   await wait(() => first.saved.folds?.length || first.saved.error)
@@ -250,8 +264,7 @@ test('Restore display preferences and drafts after restarting the server with an
   $('filter').value = 'sample'
   $('filter').dispatchEvent(new w.Event('input'))
   assert.ok($('tree').querySelector('.folder').open)
-  $('language').value = 'en'
-  $('language').dispatchEvent(new w.Event('change'))
+  editSettings($, 'general', fields => { fields.language.value = 'en' })
   $('branch').click()
   $('body').querySelector('.ref-star').click()
   $('back').click()
@@ -266,7 +279,7 @@ test('Restore display preferences and drafts after restarting the server with an
   await wait(() => $('historyDiff').querySelector('.code'))
   $('detailResize').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowUp' }))
   $('toggleRefs').click()
-  $('showAuthor').click()
+  editSettings($, 'log', fields => fields['log.showAuthor'].click())
   $('hideDetail').click()
   let closed = false
   const send = w.parent.postMessage
@@ -288,7 +301,7 @@ test('Restore display preferences and drafts after restarting the server with an
   await second.wait(() => get('timeline').querySelector('.log-row'))
   assert.equal(get('log').hidden, false)
   assert.equal(get('toggleRefs').getAttribute('aria-expanded'), 'false')
-  assert.equal(get('showAuthor').checked, false)
+  assert.ok(get('timeline').classList.contains('hide-author'))
   assert.equal(get('inspect').hidden, true)
   get('hideDetail').click()
   await second.wait(() => get('historyDiff').querySelector('.code.split'))
@@ -311,6 +324,101 @@ test('Restore display preferences and drafts after restarting the server with an
   get('collapse').click()
   get('collapse').click()
   await second.wait(() => second.saved.folds?.length === 0)
+})
+
+test('Stage settings until confirmed, keep updates per worktree and allow a one-time override', async t => {
+  const repositories = ['one', 'two'].map((name, id) => ({ id, root: '/' + name, name }))
+  const writes = [], logs = [], updates = []
+  const { w, $, wait } = await openPanel(t, ({ op, data }) => {
+    if (op === 'state') return {
+      ...repositories[data.repoId], repositories, repoId: data.repoId, revision: 'rev' + data.repoId,
+      branch: 'main', head: 'abc', remotes: [{ name: 'origin' }], remote: 'origin', upstream: 'origin/main',
+      files: [], lists: [], refs: [], preferences: { global: { startup: 'log', tab: 'work' }, repository: { draft: 'keep' } }
+    }
+    if (op === 'log') { logs.push(data.ref); return { rows: [] } }
+    if (op === 'preferences') { writes.push(data); return { saved: true } }
+    if (op === 'update') { updates.push(data.mode); return { notice: 'ok' } }
+    if (op === 'pluginUpdate') return { local: true }
+    throw Error(op)
+  })
+  await wait(() => logs.length)
+  assert.equal(logs[0], 'HEAD')
+  assert.equal(w.document.querySelector('header .actions').lastElementChild, $('settings'))
+  assert.equal($('language').closest('dialog'), $('settingsDialog'))
+  const fields = $('settingsForm').elements
+  $('settings').click()
+  $('language').value = 'en'
+  $('generalSettingsTab').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  assert.equal(w.document.activeElement, $('workSettingsTab'))
+  assert.equal($('workSettings').hidden, false)
+  assert.ok($('generalSettings').hidden)
+  fields['work.byDirectory'].click()
+  $('gitSettingsTab').click()
+  fields.update.value = 'rebase'
+  $('cancelSettings').click()
+  assert.equal(w.document.documentElement.lang, 'zh-CN')
+  assert.ok(!$('byDirectory').checked)
+  assert.equal(writes.length, 0)
+  $('settings').click()
+  assert.equal(fields.language.value, 'auto')
+  assert.equal(fields.update.value, 'ff')
+  $('workSettingsTab').click()
+  fields['work.byDirectory'].click()
+  $('logSettingsTab').click()
+  fields['log.ref'].value = '--all'
+  fields['log.showTime'].click()
+  fields['log.showDetail'].click()
+  fields['log.grouping'].value = 'flat'
+  $('gitSettingsTab').click()
+  assert.equal($('settingsRepo').textContent, 'one')
+  fields.update.value = 'merge'
+  $('saveSettings').click()
+  await wait(() => writes.length === 2 && logs.at(-1) === '--all')
+  assert.equal(writes.find(d => d.revision === 'rev0').changes.update, 'merge')
+  assert.ok(writes.find(d => !d.revision).changes['work.byDirectory'])
+  assert.ok($('byDirectory').checked)
+  assert.ok($('timeline').classList.contains('hide-time'))
+  assert.equal($('hideDetail').getAttribute('aria-pressed'), 'false')
+  assert.equal($('historyGrouping').value, 'flat')
+  $('refs').querySelector('button').click()
+  await wait(() => logs.at(-1) === 'HEAD')
+  $('update').click()
+  assert.equal($('updateMode').value, 'merge')
+  assert.doesNotMatch($('body').textContent, /记住此仓库/)
+  $('updateMode').value = 'ff'
+  $('updateMode').onchange()
+  $('ok').click()
+  await wait(() => updates.length && !$('update').disabled)
+  assert.deepEqual(updates, ['ff'])
+  $('update').click()
+  assert.equal($('updateMode').value, 'merge')
+  $('back').click()
+  async function switchRepo(id) {
+    $('repository').value = String(id)
+    $('repository').onchange()
+    await wait(() => $('repository').value === String(id) && !$('update').disabled)
+  }
+  await switchRepo(1)
+  await wait(() => logs.at(-1) === '--all')
+  $('update').click()
+  assert.equal($('updateMode').value, 'ff')
+  $('back').click()
+  await switchRepo(0)
+  $('settings').click()
+  $('resetSettings').click()
+  assert.equal(fields.update.value, 'ff')
+  $('closeSettings').click()
+  editSettings($, 'git', fields => {
+    assert.equal(fields.update.value, 'merge')
+    $('resetSettings').click()
+  })
+  await wait(() => logs.at(-1) === 'HEAD')
+  assert.equal($('message').value, 'keep')
+  assert.ok(!$('byDirectory').checked && !$('timeline').classList.contains('hide-time'))
+  assert.equal($('hideDetail').getAttribute('aria-pressed'), 'true')
+  const reset = writes.find(d => d.changes.startup === 'last')
+  assert.equal(reset.changes.tab, 'log')
+  assert.ok(!writes.some(d => 'draft' in d.changes || 'stars' in d.changes))
 })
 
 test('Migrate legacy settings when missing and prefer saved defaults over stale local data', async t => {
@@ -341,7 +449,7 @@ test('Migrate legacy settings when missing and prefer saved defaults over stale 
   $('update').click()
   assert.equal($('updateMode').value, 'rebase')
   assert.equal($('language').value, 'auto')
-  assert.equal($('showHash').checked, false)
+  assert.ok($('timeline').classList.contains('hide-hash'))
   assert.equal($('message').value, '')
   await wait(() => saved.update === 'rebase' && saved['diff.wrap'] && saved['log.showHash'] === false)
   assert.ok(!('draft' in saved) && !('language' in saved))
@@ -472,8 +580,7 @@ test('Generate editable messages in the background, protecting drafts and reject
   await wait(() => message.value === 'fix: 修复问题')
   assert.equal($('commit').disabled, false)
 
-  $('language').value = 'en'
-  $('language').onchange()
+  editSettings($, 'general', fields => { fields.language.value = 'en' })
   generate.click()
   await wait(() => calls.length === 2)
   assert.equal(calls[1].data.locale, 'en')
@@ -630,8 +737,7 @@ test('Retry an expired panel only once, then let the user reconnect with a fresh
   assert.equal(opens.length, 1)
   assert.ok(!$('reconnect').hidden && $('retry').hidden)
   assert.equal($('reconnect').textContent, '重新连接')
-  $('language').value = 'en'
-  $('language').dispatchEvent(new w.Event('change'))
+  editSettings($, 'general', fields => { fields.language.value = 'en' })
   assert.equal($('reconnect').textContent, 'Reconnect')
   $('reconnect').click()
   $('reconnect').click()
@@ -1123,7 +1229,8 @@ test('Open modal and floating dialogs without triggering the close tooltip', asy
   await wait(() => !$('update').disabled)
   $('tree').querySelector('.file-row input').click()
   for (const [button, title, close] of [
-    ['rollback', 'title', 'cancel'], ['pluginUpdates', 'updateTitle', 'closeUpdates'], ['push', 'title', 'cancel']
+    ['rollback', 'title', 'cancel'], ['settings', 'settingsTitle', 'closeSettings'],
+    ['pluginUpdates', 'updateTitle', 'closeUpdates'], ['push', 'title', 'cancel']
   ]) {
     $(button).click()
     await delay(0)

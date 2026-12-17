@@ -10,12 +10,14 @@ const maxSize = 8 * 1024 * 1024
 const record = value => value && typeof value === 'object' && !Array.isArray(value)
 const flag = value => typeof value === 'boolean'
 const width = value => Number.isInteger(value) && value >= 0 && value <= 65536
+const tab = value => ['work', 'log', 'shelf', 'stash'].includes(value)
 const grouping = value => ['module', 'directory', 'flat'].includes(value)
 const list = value => Array.isArray(value) && value.length <= 10000 &&
   value.every(item => typeof item === 'string' && item.length <= 16384)
 const globalRules = {
   language: value => ['auto', 'en', 'zh-CN'].includes(value),
-  tab: value => ['work', 'log', 'shelf', 'stash'].includes(value),
+  tab, startup: value => value === 'last' || tab(value),
+  'log.ref': value => ['HEAD', '--all'].includes(value),
   'work.byDirectory': flag, 'work.byModule': flag, 'work.showIgnored': flag,
   'diff.wrap': flag, 'diff.sync': flag, 'diff.split': flag,
   'log.showAuthor': flag, 'log.showTime': flag, 'log.showHash': flag,

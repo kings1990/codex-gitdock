@@ -2,6 +2,7 @@ import { el, icon, button, toolButton, setTip, installTips, createMenu, empty, d
 import { t, time, localMessage, initLanguage } from './i18n.mjs'
 import { connect } from './bridge.mjs'
 import { createUpdates } from './updates.mjs'
+import { installSettings } from './settings.mjs'
 import { createOrganizer } from './organizer.mjs'
 import { renderRefTree, createBranchMenu, checkoutTarget } from './branches.mjs'
 import { createTools } from './tools.mjs'
@@ -33,6 +34,9 @@ const picked = new Map()
 let pickAnchor
 let searchTimer, virtualGroups
 const diffSeq = new Map()
+const diffViews = new WeakMap()
+const defaultLogRef = () => preference('log.ref') || 'HEAD'
+const dialogOpen = () => !!document.querySelector('dialog[open]')
 const tasks = new Map()
 const previews = new Set()
 const pendingConflicts = new Map()
@@ -448,7 +452,7 @@ function restoreWorkspace(next) {
   logExpanded.clear()
   activeCommit = activeDetail = null
   activePath = ''
-  logRef = 'HEAD'
+  logRef = defaultLogRef()
   logPath = undefined
   limit = 150
   commits = []
@@ -516,7 +520,7 @@ function applyState(next, task) {
     restoreWorkspace(next)
   } else if (!task && state.head !== next.head) {
     selected.clear()
-    logRef = 'HEAD'
+    logRef = defaultLogRef()
     logPath = undefined
     activeCommit = null
   } else {
@@ -530,22 +534,23 @@ function applyState(next, task) {
     for (const id of preference('folds', undefined, next) || []) normalFolds.add(id)
   }
   state = next
-  if (!['HEAD', '--all'].includes(logRef) && !state.refs.some(r => r.ref === logRef)) logRef = 'HEAD'
+  if (!['HEAD', '--all'].includes(logRef) && !state.refs.some(r => r.ref === logRef)) logRef = defaultLogRef()
   renderState(same ? previous : null, task?.savedLayer)
   if ($('dialog').open && refreshBranchPicker) {
     if (previous?.root === next.root) refreshBranchPicker()
     else $('dialog').close()
   }
   if (!previous) {
-    const last = preference('tab')
-    if (last && last !== mode) return tab(last, false)
+    const startup = preference('startup') || 'last'
+    const initial = startup === 'last' ? preference('tab') : startup
+    if (initial && initial !== mode) return tab(initial, false)
   }
   if (mode === 'log') loadLog(!!same)
   if (mode === 'shelf' || mode === 'stash') organizer.showSaved(mode, !!same)
 }
 
 function canReconnect() {
-  return !editor && !loading && !tasks.size && !previews.size && !$('dialog').open
+  return !editor && !loading && !tasks.size && !previews.size && !dialogOpen()
 }
 
 async function refresh({ repoId = state?.repoId ?? 0, choice, treeId, renew = false } = {}) {
@@ -555,6 +560,7 @@ async function refresh({ repoId = state?.repoId ?? 0, choice, treeId, renew = fa
     : repoId === state.repoId ? '正在刷新…' : '正在切换仓库…'
   const load = { repoId, status, renew }
   loading = load
+  $('settings').disabled = true
   closeMenus()
   document.body.classList.add('busy')
   $('start').inert = $('reconnect').disabled = true
@@ -574,6 +580,7 @@ async function refresh({ repoId = state?.repoId ?? 0, choice, treeId, renew = fa
   } catch (err) { failure = err }
   if (loading !== load) return
   loading = null
+  $('settings').disabled = !preferencesReady
   document.body.classList.remove('busy')
   $('start').inert = $('reconnect').disabled = false
   if (failure?.expired && !renew && canReconnect()) return refresh({ renew: true })
@@ -755,7 +762,7 @@ async function perform(op, data, status, promptPush = false) {
   } else renderStatus()
 
   if (active && !next && $('dialog').open && refreshBranchPicker) $('dialog').close()
-  const followUp = active && next && !loading && !task.interacted && !$('dialog').open
+  const followUp = active && next && !loading && !task.interacted && !dialogOpen()
   const prefix = source.repositories.length > 1 ? source.name + ' · ' : ''
   if (result?.conflicts && next) {
     if (next.blocked) notify('仓库或文件已变化，请刷新后重新确认。', true, prefix)
@@ -1189,6 +1196,13 @@ function leaveEditor(next) {
   box.append(el('p', '', displayPath(current)))
 }
 
+function refreshDiffViews(focus) {
+  for (const viewer of [$('workDiff'), $('historyDiff')]) {
+    const header = viewer.querySelector('.diff-header')
+    diffViews.get(header)?.(header === focus)
+  }
+}
+
 async function loadDiff(container, path, hash, previousPath, source) {
   const seq = Symbol()
   diffSeq.set(container, seq)
@@ -1213,8 +1227,13 @@ async function loadDiff(container, path, hash, previousPath, source) {
     const { patch, patchId, truncated, layer, selectable, editable } = await api('diff', { path, hash, previousPath, layer: source })
     if (diffSeq.get(container) !== seq) return
     const { lines, plus, minus, changes } = parsePatch(patch)
-    const one = toolButton(t('统一差异'), 'lines', () => changeMode(false))
-    const two = toolButton(t('并排差异'), 'columns', () => changeMode(true))
+    function chooseMode(value) {
+      if (split === value) return
+      split = preference('diff.split', value)
+      refreshDiffViews(header)
+    }
+    const one = toolButton(t('统一差异'), 'lines', () => chooseMode(false))
+    const two = toolButton(t('并排差异'), 'columns', () => chooseMode(true))
     const actions = el('div', 'diff-actions')
     const target = !hash && workFiles.find(f => f.path === path)
     const canPick = selectable && patchId && changes.length && layer === 'all' && target?.regular &&
@@ -1246,7 +1265,7 @@ async function loadDiff(container, path, hash, previousPath, source) {
       try {
         const { text, original, token } = await api('editFile', { revision, files, layer, patchId })
         if (pendingEdit !== opening || diffSeq.get(container) !== seq || revision !== state.revision ||
-            writeLocked() || editor || mode !== 'work' || $('dialog').open) return
+            writeLocked() || editor || mode !== 'work' || dialogOpen()) return
         fileMenu.close()
         const preview = [...actions.children]
         const scroll = [...container.querySelectorAll('.code, .column')].map(({ scrollTop, scrollLeft }) => ({ scrollTop, scrollLeft }))
@@ -1269,7 +1288,7 @@ async function loadDiff(container, path, hash, previousPath, source) {
         }
         bar.replaceChildren(bar.firstChild, pane.nav, pane.status)
         if (count) pane.status.before(count)
-        actions.replaceChildren(pane.positive, pane.negative, pane.search, wrapButton, syncButton, modes, pane.submit, pane.cancel)
+        actions.replaceChildren(pane.positive, pane.negative, pane.search, modes, pane.submit, pane.cancel)
         container.replaceChildren(header, bar, pane.host)
         updateOptions()
       } catch (err) {
@@ -1284,33 +1303,19 @@ async function loadDiff(container, path, hash, previousPath, source) {
     const modes = el('div', 'diff-modes')
     modes.append(one, two)
     const find = createDiffSearch()
-    const wrapButton = toolButton(t('自动换行'), 'wrap', () => {
-      wrap = !wrap
-      preference('diff.wrap', wrap)
-      updateOptions()
+    diffViews.set(header, focus => {
+      if (two.getAttribute('aria-pressed') !== String(split)) changeMode(split, focus)
+      else updateOptions()
     })
-    wrapButton.className = 'diff-wrap'
-    const syncButton = toolButton(t('同步横向滚动'), 'sync', () => {
-      sync = !sync
-      preference('diff.sync', sync)
-      updateOptions()
-    })
-    syncButton.className = 'diff-sync'
     function updateOptions() {
       const content = container.querySelector('.code')
       content?.classList.toggle('wrap', wrap)
       content?.classList.toggle('sync', sync)
-      pressed(wrapButton, wrap)
-      pressed(syncButton, sync)
-      syncButton.hidden = (pane ? !split : !content?.classList.contains('split')) || wrap
-      wrapButton.hidden = !pane && !content
       pane?.display({ split, wrap, sync })
     }
-    actions.append(el('b', 'positive', '+' + plus), el('b', 'negative', '−' + minus), find.button, wrapButton, syncButton, modes)
+    actions.append(el('b', 'positive', '+' + plus), el('b', 'negative', '−' + minus), find.button, modes)
     header.append(actions)
     function changeMode(value, focusSearch = true) {
-      if (split !== value) preference('diff.split', value)
-      split = value
       pressed(one, !value)
       pressed(two, value)
       if (pane) return updateOptions()
@@ -1379,7 +1384,7 @@ function renderRefs() {
   const box = $('refs')
   const top = box.scrollTop
   box.replaceChildren()
-  for (const [ref, name, glyph] of [['HEAD', t('HEAD · 当前分支'), 'commit'], ['--all', t('全部引用'), 'layers']]) {
+  for (const [ref, name, glyph] of [['HEAD', t('当前分支'), 'commit'], ['--all', t('所有分支'), 'layers']]) {
     const node = button(name, glyph, () => selectLogRef(ref))
     node.append(el('span', 'truncate', name))
     node.classList.toggle('active', logRef === ref)
@@ -2133,45 +2138,59 @@ $('toggleRefs').onclick = () => {
 }
 compactHistory?.addEventListener?.('change', restoreRefs)
 
-function showColumns(open) {
-  $('columnOptions').hidden = !open
-  $('columns').setAttribute('aria-expanded', String(open))
-  if (open) $('showAuthor').focus()
-}
-$('columns').onclick = () => showColumns($('columnOptions').hidden)
-for (const type of ['click', 'focusin']) document.addEventListener(type, event => {
-  if (!$('columnOptions').hidden && !$('logOptions').contains(event.target)) showColumns(false)
-}, true)
+const workOptions = ['byDirectory', 'byModule', 'showIgnored']
 function restoreViewPreferences(snapshot) {
   preferencesReady = true
+  $('settings').disabled = false
   installPreferences(snapshot, request, () => notify('无法读写偏好设置，重启后可能无法恢复。请检查 ~/.config/git-dock/preferences.json。', true))
-  language.apply()
   installSplitters()
-  wrap = preference('diff.wrap') ?? false
-  sync = preference('diff.sync') ?? false
-  split = preference('diff.split') ?? false
-  for (const id of ['byDirectory', 'byModule', 'showIgnored']) {
-    const field = $(id)
-    field.checked = preference('work.' + id) ?? false
-    field.onchange = () => {
-      preference('work.' + id, field.checked)
+  restoreRefs()
+  for (const id of workOptions) {
+    $(id).onchange = () => {
+      preference('work.' + id, $(id).checked)
       if (id === 'showIgnored') readIgnored()
       renderTree()
     }
   }
-  restoreRefs()
-  showDetail = preference('log.showDetail') ?? true
-  pressed($('hideDetail'), showDetail)
-  $('historyGrouping').value = preference('log.grouping') || 'module'
-  for (const id of ['showAuthor', 'showTime', 'showHash']) {
-    const field = $(id)
-    const key = 'log.' + id
-    field.checked = preference(key) ?? true
-    const apply = () => $('timeline').classList.toggle('hide-' + id.slice(4).toLowerCase(), !field.checked)
-    field.onchange = () => { preference(key, field.checked); apply() }
-    apply()
-  }
+  applySettings()
 }
+
+function applySettings(changed) {
+  if (state && changed?.has('startup') && preference('startup') === 'last') preference('tab', mode)
+  const needs = key => !changed || changed.has(key)
+  if (needs('diff.split') || needs('diff.wrap') || needs('diff.sync')) {
+    wrap = preference('diff.wrap') ?? false
+    sync = preference('diff.sync') ?? false
+    split = preference('diff.split') ?? false
+    refreshDiffViews()
+  }
+  if (workOptions.some(id => needs('work.' + id))) {
+    for (const id of workOptions) $(id).checked = preference('work.' + id) ?? false
+    if (state) {
+      if (needs('work.showIgnored')) readIgnored()
+      renderTree()
+    }
+  }
+  for (const column of ['Author', 'Time', 'Hash']) {
+    const key = 'log.show' + column
+    if (needs(key)) $('timeline').classList.toggle('hide-' + column.toLowerCase(), preference(key) === false)
+  }
+  if (needs('log.showDetail')) {
+    showDetail = preference('log.showDetail') ?? true
+    pressed($('hideDetail'), showDetail)
+    $('log').classList.remove('detail-only')
+  }
+  if (needs('log.grouping')) $('historyGrouping').value = preference('log.grouping') || 'module'
+  const changeScope = needs('log.ref') && !logPath && ['HEAD', '--all'].includes(logRef)
+  if (changeScope) logRef = defaultLogRef()
+  if (needs('language')) language.apply()
+  if (!state || mode !== 'log') return
+  if (changeScope) selectLogRef(logRef)
+  else if (needs('log.showDetail') && visibleCommits.has(activeCommit?.hash)) selectCommit(activeCommit)
+  else if (needs('log.grouping') && activeDetail) historyFiles()
+}
+
+installSettings(() => ({ source: state, ready: preferencesReady }), applySettings)
 $('findRef').oninput = renderRefs
 $('findCommit').oninput = () => {
   logSeq++
@@ -2212,15 +2231,15 @@ window.addEventListener('blur', releaseCheck)
 let probing = false
 async function probe() {
   const source = state
-  if (!source || editor || probing || pendingWrite() || $('dialog').open || document.hidden ||
+  if (!source || editor || probing || pendingWrite() || dialogOpen() || document.hidden ||
       !$('fileMenu').hidden || !$('commitMenu').hidden || !$('branchMenu').hidden) return
   probing = true
   try {
     const { changed } = await api('probe', { fingerprint: source.fingerprint })
-    if (!changed || state !== source || pendingWrite() || $('dialog').open) return
+    if (!changed || state !== source || pendingWrite() || dialogOpen()) return
     const next = await api('state')
     if (pressedCheck) await new Promise(resolve => { resumeProbe = resolve })
-    if (!editor && source === state && !pendingWrite() && !$('dialog').open) {
+    if (!editor && source === state && !pendingWrite() && !dialogOpen()) {
       if (source.head === next.head && source.branch === next.branch) applyState(next, { source })
       else applyState(next)
     }
@@ -2233,7 +2252,7 @@ async function probe() {
 window.setInterval(probe, 5000)
 window.addEventListener('focus', () => {
   if (mode === 'work') return probe()
-  if (state && !editor && !pendingWrite() && !$('dialog').open) refresh()
+  if (state && !editor && !pendingWrite() && !dialogOpen()) refresh()
 })
 window.addEventListener('beforeunload', event => {
   if (!editor?.dirty) return
@@ -2241,7 +2260,7 @@ window.addEventListener('beforeunload', event => {
   event.returnValue = true
 })
 document.addEventListener('keydown', event => {
-  if (!state || event.isComposing || event.repeat || $('updateDialog').open) return
+  if (!state || event.isComposing || event.repeat || $('updateDialog').open || $('settingsDialog').open) return
   if ($('dialog').open) {
     if (event.key === 'Escape' && $('dialog').classList.contains('floating')) $('dialog').close()
     return
@@ -2253,9 +2272,6 @@ document.addEventListener('keydown', event => {
   if (event.defaultPrevented) return
   if (editor && mode === 'work' && command && key === 's' && !event.shiftKey && !event.altKey) {
     editor.submit.click()
-  } else if (key === 'escape' && !$('columnOptions').hidden) {
-    showColumns(false)
-    $('columns').focus()
   } else if (viewer && key === 'f7' && !command && !event.altKey) {
     const action = viewer.querySelector(event.shiftKey ? '.prev-hunk' : '.next-hunk')
     if (!action || action.closest('[hidden]') || (compact && !viewer.classList.contains('maximized'))) return

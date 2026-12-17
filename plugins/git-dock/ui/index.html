@@ -30,12 +30,17 @@
       <button id="fetch" data-hint="抓取远端引用，不修改工作区" disabled><i data-icon="cloud"></i></button>
       <button id="update" data-hint="从上游远端更新当前分支" disabled><i data-icon="download"></i></button>
       <button id="push" data-hint="确认后推送当前分支的所有未同步提交" aria-haspopup="dialog" aria-controls="dialog" disabled><i data-icon="upload"></i></button>
+      <span class="divider"></span>
+      <button id="settings" data-hint="设置" aria-haspopup="dialog" aria-controls="settingsDialog" disabled><i data-icon="settings"></i></button>
     </div>
   </header>
   <div class="banner" id="warning" hidden></div>
   <section id="start" class="scroll" aria-labelledby="startTitle" hidden>
     <div>
-      <div class="row"><img width="26" height="26" src="/mark.svg" alt=""><strong>GitDock</strong></div>
+      <div class="row">
+        <img width="26" height="26" src="/mark.svg" alt=""><strong class="grow">GitDock</strong>
+        <button id="startSettings" data-hint="设置" aria-haspopup="dialog" aria-controls="settingsDialog"><i data-icon="settings"></i></button>
+      </div>
       <h2 id="startTitle"></h2>
       <p id="startHint"></p>
       <div id="choices"></div>
@@ -134,14 +139,6 @@
         <select id="author" data-label="作者"><option value="" data-i18n="所有作者"></option></select>
         <select id="period" data-label="时间"><option value="" data-i18n="全部时间"></option><option value="7"></option><option value="30"></option><option value="90"></option></select>
         <button id="pickCommit" data-hint="挑选提交 · Cherry-pick" disabled><i data-icon="cherry"></i></button>
-        <div id="logOptions">
-          <button id="columns" aria-controls="columnOptions" aria-expanded="false" data-hint="显示列"><i data-icon="sliders"></i></button>
-          <div id="columnOptions" role="group" aria-labelledby="columns" hidden>
-            <label><input type="checkbox" id="showAuthor" checked><span data-i18n="作者"></span></label>
-            <label><input type="checkbox" id="showTime" checked><span data-i18n="时间"></span></label>
-            <label><input type="checkbox" id="showHash" checked><span data-i18n="提交 ID"></span></label>
-          </div>
-        </div>
         <button id="hideDetail" data-hint="显示或隐藏提交详情" aria-pressed="true"><i data-icon="panel"></i></button>
       </div>
       <div class="row" id="fileLog" hidden>
@@ -182,13 +179,101 @@
     <span class="led"></span><span id="status" role="status">GitDock</span><span id="elapsed" hidden></span>
     <span class="grow"></span><span id="sync"></span>
     <button id="pluginUpdates" aria-haspopup="dialog" data-hint="关于与更新" disabled><i data-icon="download"></i></button>
-    <label class="language"><i data-icon="globe"></i><span id="languageCode"></span><select id="language" data-hint="切换界面语言"></select></label>
   </footer>
   <div id="fileMenu" role="menu" class="scroll context-menu" data-label="文件操作" hidden></div>
   <div id="commitMenu" role="menu" class="scroll context-menu" data-label="历史操作" hidden></div>
   <div id="branchMenu" role="menu" class="scroll" hidden></div>
   <div id="tooltip" role="tooltip" hidden></div>
   <div id="toast" role="alert" hidden><span></span><button id="retryLoad" data-hint="重新读取工作区" hidden><i data-icon="refresh"></i></button><button id="copyError" data-hint="复制错误" hidden><i data-icon="copy"></i></button><button data-hint="关闭通知"><i data-icon="close"></i></button></div>
+  <dialog id="settingsDialog" aria-labelledby="settingsTitle">
+    <div class="row">
+      <h2 id="settingsTitle" class="grow" tabindex="-1" autofocus data-i18n="设置"></h2>
+      <button id="closeSettings" data-hint="关闭"><i data-icon="close"></i></button>
+    </div>
+    <div class="settings-layout">
+      <div id="settingsTabs" class="scroll" role="tablist" aria-orientation="vertical" aria-labelledby="settingsTitle">
+        <button id="generalSettingsTab" role="tab" aria-controls="generalSettings"><i data-icon="sliders"></i><span data-i18n="常规"></span></button>
+        <button id="workSettingsTab" role="tab" aria-controls="workSettings"><i data-icon="tree"></i><span data-i18n="工作区"></span></button>
+        <button id="diffSettingsTab" role="tab" aria-controls="diffSettings"><i data-icon="columns"></i><span data-i18n="代码差异"></span></button>
+        <button id="logSettingsTab" role="tab" aria-controls="logSettings"><i data-icon="history"></i><span data-i18n="提交日志"></span></button>
+        <button id="gitSettingsTab" role="tab" aria-controls="gitSettings"><i data-icon="branch"></i>Git</button>
+      </div>
+      <form id="settingsForm" class="scroll">
+        <section id="generalSettings" role="tabpanel" aria-labelledby="generalSettingsTab">
+          <h3 data-i18n="常规"></h3>
+          <label><span data-i18n="界面语言"></span><select id="language" name="language"></select></label>
+          <label><span data-i18n="启动页面"></span>
+            <select name="startup">
+              <option value="last" data-i18n="上次打开的页面"></option>
+              <option value="work" data-i18n="提交"></option>
+              <option value="shelf" data-i18n="搁置"></option>
+              <option value="stash" data-i18n="储藏"></option>
+              <option value="log" data-i18n="日志"></option>
+            </select>
+          </label>
+        </section>
+        <section id="workSettings" role="tabpanel" aria-labelledby="workSettingsTab" hidden>
+          <h3 data-i18n="工作区"></h3>
+          <div class="hint" data-i18n="分组与显示"></div>
+          <label><input type="checkbox" name="work.byDirectory"><span data-i18n="目录"></span></label>
+          <label><input type="checkbox" name="work.byModule"><span data-i18n="模块"></span></label>
+          <label><input type="checkbox" name="work.showIgnored"><span data-i18n="已忽略文件"></span></label>
+        </section>
+        <section id="diffSettings" role="tabpanel" aria-labelledby="diffSettingsTab" hidden>
+          <h3 data-i18n="代码差异"></h3>
+          <label><span data-i18n="默认视图"></span>
+            <select name="diff.split">
+              <option value="false" data-i18n="单栏"></option>
+              <option value="true" data-i18n="双栏对比"></option>
+            </select>
+          </label>
+          <label><input type="checkbox" name="diff.wrap"><span data-i18n="自动换行"></span></label>
+          <label><input type="checkbox" name="diff.sync" aria-describedby="syncHint"><span data-i18n="同步横向滚动"></span></label>
+          <div id="syncHint" class="hint" data-i18n="仅在双栏对比且关闭自动换行时生效。"></div>
+        </section>
+        <section id="logSettings" role="tabpanel" aria-labelledby="logSettingsTab" hidden>
+          <h3 data-i18n="提交日志"></h3>
+          <label><span data-i18n="默认范围"></span>
+            <select name="log.ref">
+              <option value="HEAD" data-i18n="当前分支"></option>
+              <option value="--all" data-i18n="所有分支"></option>
+            </select>
+          </label>
+          <label><span data-i18n="文件分组"></span>
+            <select name="log.grouping">
+              <option value="module" data-i18n="模块"></option>
+              <option value="directory" data-i18n="目录"></option>
+              <option value="flat" data-i18n="平铺"></option>
+            </select>
+          </label>
+          <label><input type="checkbox" name="log.showDetail" checked><span data-i18n="显示提交详情"></span></label>
+          <fieldset>
+            <legend class="hint" data-i18n="显示列"></legend>
+            <label><input type="checkbox" name="log.showAuthor" checked><span data-i18n="作者"></span></label>
+            <label><input type="checkbox" name="log.showTime" checked><span data-i18n="时间"></span></label>
+            <label><input type="checkbox" name="log.showHash" checked><span data-i18n="提交 ID"></span></label>
+          </fieldset>
+        </section>
+        <section id="gitSettings" role="tabpanel" aria-labelledby="gitSettingsTab" hidden>
+          <h3>Git</h3>
+          <div class="row hint"><span data-i18n="当前仓库"></span><strong id="settingsRepo" class="truncate"></strong></div>
+          <label><span data-i18n="默认更新方式"></span>
+            <select name="update">
+              <option value="ff" data-i18n="快进更新"></option>
+              <option value="merge" data-i18n="合并"></option>
+              <option value="rebase" data-i18n="变基"></option>
+            </select>
+          </label>
+          <div class="hint" data-i18n="每次更新仍需确认。临时选择其他方式不会更改默认值。"></div>
+        </section>
+      </form>
+    </div>
+    <div class="dialog-actions">
+      <button id="resetSettings" data-i18n="恢复默认设置"></button>
+      <button id="cancelSettings" class="outline" data-i18n="取消"></button>
+      <button id="saveSettings" class="primary" data-i18n="确定"></button>
+    </div>
+  </dialog>
   <dialog id="updateDialog" aria-labelledby="updateTitle">
     <div class="row">
       <img width="24" height="24" src="/mark.svg" alt="">
