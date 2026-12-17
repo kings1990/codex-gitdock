@@ -118,6 +118,7 @@ test('Scope preference patches to approved settings, worktrees and previously di
   assert.equal((await call(save, 'wrong-thread')).isError, true)
   for (const invalid of [
     patch({ draft: 'no scope' }), patch({ folds: ['x'] }, 'unknown'),
+    patch({ startup: 'delete' }), patch({ 'log.ref': '--reflog' }),
     patch({ tab: 'delete' }), patch({ 'log.showDetail': 'false' }), patch({ 'sidebar.work': -1 }),
     patch({ 'diff.wrap': true, amend: true }), patch({ selected: ['a'] }), patch({ filter: 'x' }),
     patch({ update: 'force' }, main.revision), patch({ stars: [null] }, main.revision),
@@ -130,7 +131,7 @@ test('Scope preference patches to approved settings, worktrees and previously di
     const key = (await peer.call(open))._meta['git-dock/session']
     await peer.call(ui(key))
     const results = await Promise.all([
-      call(save), call(patch({ tab: 'shelf' })),
+      call(save), call(patch({ tab: 'shelf', startup: 'last', 'log.ref': '--all' })),
       peer.call(ui(key, 'preferences', { changes: { 'diff.split': true } }))
     ])
     for (const result of results) {
@@ -142,7 +143,7 @@ test('Scope preference patches to approved settings, worktrees and previously di
   }
   const file = join(home, '.config/git-dock/preferences.json')
   if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600)
-  const global = { tab: 'shelf', 'diff.split': true }
+  const global = { tab: 'shelf', startup: 'last', 'log.ref': '--all', 'diff.split': true }
   assert.deepEqual((await read(1)).preferences, { global, repository: {} })
   execFileSync('git', ['symbolic-ref', 'HEAD', 'refs/heads/topic'], { cwd: root })
   const topic = await read()

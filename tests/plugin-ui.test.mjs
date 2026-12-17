@@ -28,6 +28,8 @@ test('Keep background notifications silent, render notes as text and require an 
   createUpdates(request, () => busy)
   await tick()
   assert.ok(!dialog.open)
+  assert.equal(document.querySelector('footer').lastElementChild, $('pluginUpdates'))
+  assert.equal($('pluginUpdates').dataset.tip, 'GitDock 有新版本')
   assert.ok($('pluginUpdates').classList.contains('available'))
   $('pluginUpdates').click()
   assert.equal($('pluginNotes').textContent, info.notes)

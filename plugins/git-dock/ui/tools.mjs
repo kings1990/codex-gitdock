@@ -877,21 +877,14 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     for (const [key, title] of [['ff', t('快进更新')], ['merge', t('确认合并')], ['rebase', t('确认变基')]]) {
       mode.add(new Option(title, key))
     }
-    const last = preference('update', undefined, s)
-    if (['merge', 'rebase'].includes(last)) mode.value = last
-    const remember = el('input')
-    remember.type = 'checkbox'
-    remember.checked = !!last
-    const label = el('label', 'choice')
-    label.append(remember, t('记住此仓库的更新方式'))
+    mode.value = preference('update', undefined, s) || 'ff'
     const options = el('div')
     const data = { confirmed: true, strategy: 'prompt' }
     const box = page(t('更新当前分支'), t('快进更新'), () => {
-      preference('update', remember.checked ? mode.value : '', s)
       perform('update', { ...data, mode: mode.value }, '正在更新…', retryPush)
     })
     box.append(note(s.upstream + ' → ' + s.branch, 'target'), note(t('只抓取上游远端。抓取全部远端请用「抓取」。')),
-      mode, label, options)
+      mode, options)
     mode.onchange = () => {
       delete data.save
       $('ok').disabled = false

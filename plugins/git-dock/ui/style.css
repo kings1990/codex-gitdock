@@ -60,13 +60,6 @@ button[data-tip] > * { pointer-events: none; }
   padding: 6px 10px; border: 1px solid var(--active); border-radius: 6px; box-shadow: 0 4px 16px #0007;
   color: var(--text); background: var(--raised); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere;
 }
-.language {
-  position: relative; display: inline-flex; align-items: center; gap: 5px; flex: none;
-  min-height: 26px; padding: 0 5px; color: var(--icon); border-radius: 5px; font-size: 11px;
-}
-.language:hover, .language:focus-within { background: var(--hover); color: var(--text); }
-.language:focus-within { outline: 1px solid var(--blue); }
-#language { position: absolute; inset: 0; height: 100%; width: 100%; opacity: 0; cursor: pointer; font-size: 13px; }
 button.outline, button.primary { border-color: var(--border); background-color: var(--surface); }
 button:enabled:hover { background-color: var(--hover); }
 button:enabled:active { background-color: var(--pressed); }
@@ -188,15 +181,15 @@ aside { overflow: auto; }
 .detail-side { border-left: 1px solid var(--line); overflow: auto; }
 .pane-heading { flex: none; flex-wrap: wrap; min-height: 42px; padding: 0 10px 0 14px; gap: 2px; font-size: 14px; }
 #total { margin-left: 4px; font-variant-numeric: tabular-nums; }
-#groupingControl, #logOptions { position: relative; display: flex; }
+#groupingControl { position: relative; display: flex; }
 #grouping { gap: 2px; }
 #grouping .icon:last-child { width: 13px; }
 #grouping[aria-expanded=true] .icon:last-child { transform: rotate(180deg); }
-#viewOptions, #columnOptions, .context-menu, #branchMenu, .push-suggestions {
+#viewOptions, .context-menu, #branchMenu, .push-suggestions {
   width: max-content; min-width: 144px; padding: 4px; font-size: 13px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 18px #0006;
 }
-#viewOptions, #columnOptions { position: absolute; top: calc(100% + 4px); right: 0; z-index: 3; }
+#viewOptions { position: absolute; top: calc(100% + 4px); right: 0; z-index: 3; }
 .context-menu {
   position: fixed; z-index: 5; width: min(232px, calc(100vw - 12px)); max-height: calc(100dvh - 12px);
 }
@@ -220,8 +213,8 @@ aside { overflow: auto; }
 #fileLog { padding: 2px 10px 2px 14px; border-bottom: 1px solid var(--line); background: var(--surface); }
 #fileLog strong { font-size: 12px; color: var(--muted); white-space: nowrap; }
 #logPath { font: 12px var(--mono); user-select: all; }
-:is(#viewOptions, #columnOptions) label { display: flex; align-items: center; gap: 9px; padding: 6px 10px; border-radius: 5px; cursor: pointer; user-select: none; }
-:is(#viewOptions, #columnOptions) label:hover, :is(#viewOptions, #columnOptions) label:focus-within { background: var(--hover); }
+#viewOptions label { display: flex; align-items: center; gap: 9px; padding: 6px 10px; border-radius: 5px; cursor: pointer; user-select: none; }
+#viewOptions label:hover, #viewOptions label:focus-within { background: var(--hover); }
 #changeTools { flex-wrap: wrap; font-size: 12px; gap: 2px; margin: 0 10px 7px; }
 #changeTools .divider { margin: 0 5px; }
 #changeTools button, #composerTools button, .diff-modes button { min-width: 28px; min-height: 26px; padding: 3px 5px; }
@@ -722,18 +715,52 @@ dialog:has(.ref-tree) { width: min(570px, 94vw); }
 @media (max-width: 365px) {
   header { padding-inline: 6px; gap: 4px; }
   .actions button[data-tip], nav button[data-tip] { min-width: 28px; padding-inline: 4px; }
-  #languageCode { display: none; }
 }
-@media (max-width: 325px) {
+@media (max-width: 340px) {
   nav, .actions { grid-column: 1 / -1; }
   nav button, .actions button { flex: 1; }
 }
 footer button[data-tip] { min-height: 22px; min-width: 23px; padding: 1px; }
 footer button[data-tip] > .icon { width: 15px; height: 15px; }
+#settingsDialog {
+  width: min(630px, 95vw); max-height: 94dvh; padding: 0; overflow: auto;
+}
+#settingsDialog > .row { padding: 10px 14px 10px 19px; }
+.settings-layout {
+  display: grid; grid-template-columns: 155px minmax(0, 1fr);
+  height: clamp(190px, 60dvh, 330px); border-block: 1px solid var(--line);
+}
+#settingsTabs { padding: 10px 8px; border-right: 1px solid var(--line); }
+#settingsTabs button { width: 100%; justify-content: start; gap: 9px; padding: 7px 10px; margin-bottom: 2px; }
+#settingsTabs button[aria-selected=true] { background: var(--active); color: var(--text); }
+#settingsTabs .icon { color: var(--muted); }
+#settingsTabs [aria-selected=true] .icon { color: var(--blue); }
+#settingsForm { background: var(--bg); padding: 19px 23px; }
+#settingsForm section { display: grid; gap: 14px; }
+#settingsForm h3 { margin: 0 0 3px; font-size: 15px; font-weight: 600; }
+#settingsForm label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+#settingsForm label:has(select) { justify-content: space-between; }
+#settingsForm label:has(:disabled) { color: var(--disabled); cursor: default; }
+#settingsForm select { width: 54%; min-width: 0; background-color: var(--surface); border-color: var(--border); padding: 6px 8px; }
+#settingsForm fieldset { margin: 0; padding: 9px 0 0; border: 0; display: flex; flex-wrap: wrap; gap: 10px 20px; }
+#settingsForm legend { padding: 0; }
+#settingsRepo { color: var(--text); }
+#syncHint { margin: -10px 0 0 23px; }
+#settingsDialog .dialog-actions { padding: 12px 16px; }
+#resetSettings { margin-right: auto; color: var(--blue); padding-inline: 5px; }
+@media (max-width: 560px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: clamp(222px, 66dvh, 400px); }
+  #settingsTabs { display: flex; gap: 2px; padding: 4px 7px; border: 0; border-bottom: 1px solid var(--line); }
+  #settingsTabs button { padding: 5px 7px; width: auto; margin: 0; flex: 1; justify-content: center; }
+  #settingsTabs .icon { display: none; }
+  #settingsForm { padding: 16px; }
+  #settingsDialog .dialog-actions { padding: 9px; gap: 5px; }
+  #settingsDialog .dialog-actions button { min-width: 0; padding-inline: 9px; }
+}
 #pluginUpdates { position: relative; }
 #pluginUpdates.available::after {
   content: ""; position: absolute; top: 0; right: 0; width: 7px; height: 7px;
-  border-radius: 50%; background: var(--red); box-shadow: 0 0 0 2px var(--surface);
+  border-radius: 50%; background: #f0444d; box-shadow: 0 0 0 2px var(--surface);
 }
 #updateDialog { overflow-wrap: anywhere; max-height: 90dvh; }
 .plugin-version { margin: 15px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 12px; }

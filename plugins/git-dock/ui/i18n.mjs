@@ -67,19 +67,15 @@ export function initLanguage(onChange) {
 
   function apply() {
     const saved = preference('language')
-    select.value = codes.includes(saved) ? saved : 'auto'
-    const next = select.value === 'auto' ? resolveLocale([hostLocale, ...navigator.languages, navigator.language]) : select.value
+    const value = codes.includes(saved) ? saved : 'auto'
+    if (!select.closest('dialog').open) select.value = value
+    const next = value === 'auto' ? resolveLocale([hostLocale, ...navigator.languages, navigator.language]) : value
     if (dateFormat && next === locale) return
     locale = next
     document.documentElement.lang = locale
     dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' })
     select.options[0].text = t('跟随系统')
-    document.getElementById('languageCode').textContent = locale === 'zh-CN' ? '中' : 'EN'
     onChange()
-  }
-  select.onchange = () => {
-    preference('language', select.value)
-    apply()
   }
   window.addEventListener('languagechange', apply)
   apply()

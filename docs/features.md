@@ -14,7 +14,11 @@ In unified or side-by-side view, press **Ctrl+F / ⌘F** to search or use the to
 
 ## Saved preferences
 
-GitDock remembers your last tab, grouping, diff view, and panel layout. Each worktree keeps its own collapsed folders, favorite branches, and optional update method. Commit message drafts are separate for each branch. Preferences and drafts are stored locally in plain text in `~/.config/git-dock/preferences.json`. Reopening the panel clears searches, filters, file selections, and Amend mode.
+Open **Settings** in the top right to change the language, startup tab, file grouping, diff view, and history display. GitDock reopens the last tab by default. In History, switch between **Current Branch** and **All Branches** without changing the default. All Branches also includes history reachable from tags.
+
+Choose the default branch update method under **Settings → Git**. Each update still requires confirmation, and a one-time choice does not change the default. Plugin updates stay under **About & updates** in the bottom right. A red dot indicates a new version.
+
+Each worktree keeps its own update method, collapsed folders, and favorite branches. Commit message drafts are separate for each branch. Preferences and drafts are stored locally in plain text in `~/.config/git-dock/preferences.json`. Reopening the panel clears searches, filters, file selections, and Amend mode.
 
 ## Commit changes
 

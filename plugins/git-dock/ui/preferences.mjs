@@ -16,7 +16,9 @@ function localValue(id, key) {
     if (key === 'draft') return raw
     if (key === 'language') return ['en', 'zh-CN'].includes(raw) ? raw : undefined
     if (key === 'update') return ['ff', 'merge', 'rebase'].includes(raw) ? raw : undefined
-    if (key === 'tab') return ['work', 'log', 'shelf', 'stash'].includes(raw) ? raw : undefined
+    if (key === 'startup' && raw === 'last') return raw
+    if (key === 'tab' || key === 'startup') return ['work', 'log', 'shelf', 'stash'].includes(raw) ? raw : undefined
+    if (key === 'log.ref') return ['HEAD', '--all'].includes(raw) ? raw : undefined
     if (key.endsWith('.grouping')) return ['module', 'directory', 'flat'].includes(raw) ? raw : undefined
     if (key === 'stars' || key === 'folds') {
       const list = JSON.parse(raw)

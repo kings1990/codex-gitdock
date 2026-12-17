@@ -23,7 +23,7 @@ test('Cover all panel messages in each language and preserve arguments and user 
     assert.equal(translate('zh-CN', key), key)
   }
   const read = file => readFileSync(new URL('../plugins/git-dock/ui/' + file, import.meta.url), 'utf8')
-  for (const file of ['index.html', 'view.mjs', 'app.mjs', 'branches.mjs', 'organizer.mjs', 'tools.mjs', 'push.mjs', 'extras.mjs', 'editor.mjs', 'bridge.mjs', 'updates.mjs']) {
+  for (const file of ['index.html', 'view.mjs', 'app.mjs', 'branches.mjs', 'organizer.mjs', 'tools.mjs', 'push.mjs', 'extras.mjs', 'editor.mjs', 'bridge.mjs', 'updates.mjs', 'settings.mjs']) {
     for (const [, key] of read(file).matchAll(/(?:data-(?:i18n|hint|label|placeholder)="|')([^'"\n]*[\u4e00-\u9fff][^'"\n]*)['"]/g)) {
       assert.ok(Object.hasOwn(messages, key), file + ': ' + key)
     }
