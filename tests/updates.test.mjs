@@ -70,7 +70,8 @@ test('Register the stable marketplace once and refresh and verify the installed 
   const codex = async (...args) => {
     const command = args.join(' ')
     switch (command) {
-      case 'list': return { installed: installed ? [entry] : [] }
+      case 'list --marketplace git-dock-local': return { installed: [] }
+      case 'list --marketplace git-dock': return { installed: installed ? [entry] : [] }
       case 'marketplace list': return { marketplaces: registered ? [local] : [] }
       case 'marketplace add example/codex-gitdock --ref stable':
         assert.ok(!registered)
@@ -97,11 +98,12 @@ test('Register the stable marketplace once and refresh and verify the installed 
 test('Protect local, disabled and mismatched installations and prevent concurrent panel updates', async t => {
   const { options, entry, source, repository, calls, market } = fixture(t)
   const local = { pluginId: 'git-dock@git-dock-local', installed: true, enabled: true }
-  const installed = [local]
-  const codex = async (...args) => args[0] === 'list' && args.length === 1 ? { installed } : options.codex(...args)
+  const codex = async (...args) => args.join(' ') === 'list --marketplace git-dock-local'
+    ? { installed: [local] } : options.codex(...args)
   const install = () => installFromGitHub({ home: options.home, repository, codex })
-  await assert.rejects(install(), /git-dock-local/)
-  installed[0] = entry
+  await assert.rejects(install(), /Local edition detected/)
+  assert.deepEqual(calls, [])
+  local.installed = false
   entry.enabled = false
   await assert.rejects(install(), /disabled/i)
   entry.enabled = true
@@ -114,6 +116,36 @@ test('Protect local, disabled and mismatched installations and prevent concurren
   mkdirSync(join(options.home, 'git-dock/update.lock'), { recursive: true })
   await assert.rejects(install(), /in progress/i)
   assert.ok(!calls.includes('marketplace upgrade git-dock'))
+})
+
+test('Report scoped plugin check failures without falling back to a global list or changing marketplaces', async t => {
+  const { options, repository } = fixture(t)
+  const local = 'list --marketplace git-dock-local'
+  const stable = 'list --marketplace git-dock'
+  for (const [error, expected] of [
+    [{ code: 'ENOENT' }, /Codex CLI not found/],
+    [{ killed: true, signal: 'SIGTERM' }, /timed out.*git-dock-local/i],
+    [{ code: 'ETIMEDOUT' }, /timed out.*git-dock-local/i],
+    [{ stderr: "error: unrecognized subcommand 'plugin'" }, /update Codex CLI/i],
+    [{ stderr: "error: unexpected argument '--marketplace' found" }, /update Codex CLI/i],
+    [{ code: 'EACCES' }, /^Error: permission denied$/]
+  ]) {
+    const calls = []
+    const codex = async (...args) => {
+      calls.push(args.join(' '))
+      throw Object.assign(Error('permission denied'), error)
+    }
+    await assert.rejects(installFromGitHub({ home: options.home, repository, codex }), expected)
+    assert.deepEqual(calls, [local])
+  }
+
+  const calls = []
+  const codex = async (...args) => {
+    calls.push(args.join(' '))
+    return calls.length === 1 ? { installed: [] } : {}
+  }
+  await assert.rejects(installFromGitHub({ home: options.home, repository, codex }), /invalid.*git-dock/i)
+  assert.deepEqual(calls, [local, stable])
 })
 
 test('Refresh an existing marketplace before installation and propagate CLI errors', async t => {
