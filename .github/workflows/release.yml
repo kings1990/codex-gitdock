@@ -1,43 +1,49 @@
 name: Publish GitDock
 
-# Run in the base repository even for fork contributions, never on an unmerged PR head.
 on:
-  pull_request_target:
+  push:
     branches: [main]
-    types: [closed]
+  workflow_dispatch:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: gitdock-release
   queue: max
 
-env:
-  MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
-
 jobs:
   verify:
-    if: github.event.pull_request.merged == true && !contains(github.event.pull_request.labels.*.name, 'skip-release')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
+      bump: ${{ steps.pr.outputs.bump }}
       tag: ${{ steps.prepare.outputs.tag }}
       tree: ${{ steps.prepare.outputs.tree }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.MERGE_SHA }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Resolve merged PR and labels
+        id: pr
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+            node scripts/release-pr.mjs
       - name: Prepare the merged source
         id: prepare
-        run: |
-          test "$(git rev-parse HEAD)" = "$MERGE_SHA"
-          git merge-base --is-ancestor "$MERGE_SHA" refs/remotes/origin/main
-          node scripts/prepare-release.mjs
+        if: steps.pr.outputs.bump != ''
+        env:
+          RELEASE_BUMP: ${{ steps.pr.outputs.bump }}
+        run: node scripts/prepare-release.mjs
       - name: Test and package the release
         if: steps.prepare.outputs.tag != ''
         env:
@@ -73,7 +79,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.MERGE_SHA }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -85,10 +91,9 @@ jobs:
           path: dist
       - name: Reproduce the tested source
         id: prepare
-        run: |
-          test "$(git rev-parse HEAD)" = "$MERGE_SHA"
-          git merge-base --is-ancestor "$MERGE_SHA" refs/remotes/origin/main
-          node scripts/prepare-release.mjs
+        env:
+          RELEASE_BUMP: ${{ needs.verify.outputs.bump }}
+        run: node scripts/prepare-release.mjs
       - name: Prepare source tag and stable marketplace
         id: refs
         env:
@@ -99,11 +104,11 @@ jobs:
           test "$TAG" = "$CANDIDATE_TAG"
           test "$TREE" = "$CANDIDATE_TREE"
           (cd dist && sha256sum --check "GitDock-${TAG#v}.zip.sha256")
-          node scripts/stable.mjs "$GITHUB_REPOSITORY" dist/stable "$MERGE_SHA"
+          node scripts/stable.mjs "$GITHUB_REPOSITORY" dist/stable "$GITHUB_SHA"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           if ! git show-ref --verify --quiet "refs/tags/$TAG"; then
-            release=$(git commit-tree "$TREE" -p "$MERGE_SHA" -m "GitDock $TAG")
+            release=$(git commit-tree "$TREE" -p "$GITHUB_SHA" -m "GitDock $TAG")
             echo "release=$release" >> "$GITHUB_OUTPUT"
           fi
 

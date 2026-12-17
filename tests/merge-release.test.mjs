@@ -14,7 +14,7 @@ function fixture(t) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
   Object.assign(env, {
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, GIT_ALLOW_PROTOCOL: 'file',
-    GITHUB_REPOSITORY: 'example/codex-gitdock', GITHUB_EVENT_PATH: join(cwd, '.git/event.json'),
+    GITHUB_REPOSITORY: 'example/codex-gitdock', GITHUB_REF: 'refs/heads/main',
     GITHUB_OUTPUT: join(cwd, '.git/output')
   })
   const run = (...args) => execFileSync(args[0], args.slice(1), { cwd, env, stdio: 'pipe', encoding: 'utf8' }).trim()
@@ -32,14 +32,24 @@ function fixture(t) {
   }
   const first = merge()
 
-  function prepare(labels = [], overrides = {}, action = 'closed') {
-    const pr = { merged: true, base: { ref: 'main' }, merge_commit_sha: git('rev-parse', 'HEAD'),
-      labels: labels.map(name => ({ name })), ...overrides }
-    writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({ action, pull_request: pr }))
+  function step(script, vars, input) {
     writeFileSync(env.GITHUB_OUTPUT, '')
-    run(process.execPath, 'scripts/prepare-release.mjs')
+    execFileSync(process.execPath, ['scripts/' + script + '.mjs'], {
+      cwd, env: { ...env, GITHUB_SHA: git('rev-parse', 'HEAD'), ...vars }, input, stdio: 'pipe'
+    })
     return Object.fromEntries(readFileSync(env.GITHUB_OUTPUT, 'utf8').trim().split(/\r?\n/).filter(Boolean).map(line => line.split('=')))
   }
+
+  function pr(labels = [], overrides = {}) {
+    return {
+      number: 3, merged_at: '2026-01-01T00:00:00Z', merge_commit_sha: git('rev-parse', 'HEAD'),
+      base: { ref: 'main', repo: { full_name: env.GITHUB_REPOSITORY } },
+      labels: labels.map(name => ({ name })), ...overrides
+    }
+  }
+
+  const resolve = pages => step('release-pr', {}, JSON.stringify(pages)).bump
+  const prepare = (bump = 'patch', vars = {}) => step('prepare-release', { RELEASE_BUMP: bump, ...vars })
 
   function publish({ tag, tree }) {
     assert.equal(tree, git('write-tree'))
@@ -53,16 +63,41 @@ function fixture(t) {
     git('update-ref', 'refs/remotes/origin/stable', git('commit-tree', stable, '-m', tag))
     git('restore', '--staged', '--worktree', '--', '.')
   }
-  return { git, prepare, publish, merge, first, version, json }
+  return { git, pr, resolve, prepare, publish, merge, first, version, json }
 }
 
-test('Release only merged PRs targeting main, honor skip-release and reject mismatched checkouts', t => {
+test('Only one exact merged PR into this repository’s main can select a release', t => {
+  const { pr, resolve } = fixture(t)
+  const unrelated = [
+    pr([], { merged_at: null }),
+    pr([], { merge_commit_sha: '0'.repeat(40) }),
+    pr([], { base: { ref: 'stable', repo: { full_name: 'example/codex-gitdock' } } }),
+    pr([], { base: { ref: 'main', repo: { full_name: 'other/codex-gitdock' } } })
+  ]
+  assert.equal(resolve([[]]), undefined)
+  assert.equal(resolve([unrelated]), undefined)
+  assert.equal(resolve([unrelated, [pr()]]), 'patch')
+  assert.throws(() => resolve([[pr()], [pr([], { number: 4 })]]), /Multiple merged PRs/)
+})
+
+test('A new run reads updated PR labels, but publishing reproduces the verified bump', t => {
+  const { git, pr, resolve, prepare } = fixture(t)
+  assert.equal(resolve([[pr(['bug'])]]), 'patch')
+  const bump = resolve([[pr(['Minor'])]])
+  assert.equal(bump, 'minor')
+  const verified = prepare(bump)
+  git('restore', '--staged', '--worktree', '--', '.')
+  assert.equal(resolve([[pr(['minor', 'major'])]]), 'major')
+  assert.equal(resolve([[pr(['major', 'skip-release', 'minor'])]]), undefined)
+  assert.deepEqual(prepare(bump), verified)
+})
+
+test('Reject non-main dispatches, mismatched checkouts and invalid increments', t => {
   const { git, prepare, first } = fixture(t)
-  assert.ok(!prepare([], {}, 'opened').tag)
-  assert.ok(!prepare([], { merged: false }).tag)
-  assert.ok(!prepare([], { base: { ref: 'stable' } }).tag)
-  assert.ok(!prepare(['major', 'skip-release', 'minor']).tag)
-  assert.throws(() => prepare([], { merge_commit_sha: '0'.repeat(40) }), /Unexpected release checkout/)
+  assert.throws(() => prepare('minor', { GITHUB_REF: 'refs/heads/feature' }), /Unexpected release checkout/)
+  assert.throws(() => prepare('patch', { GITHUB_SHA: '0'.repeat(40) }), /Unexpected release checkout/)
+  assert.throws(() => prepare(''), /Invalid release bump/)
+  assert.throws(() => prepare('skip-release'), /Invalid release bump/)
   assert.equal(git('write-tree'), git('rev-parse', first + '^{tree}'))
   git('checkout', '-qb', 'feature/not-merged')
   git('commit', '--allow-empty', '-qm', 'Not on main')
@@ -77,14 +112,14 @@ test('Publish patch, minor and major releases without rewriting main, losing pan
   publish(initial)
   assert.equal(git('rev-parse', 'main'), first)
   assert.equal(json('package.json').version, version)
-  assert.deepEqual(prepare(), initial)
+  assert.deepEqual(prepare('minor'), initial)
   git('restore', '--staged', '--worktree', '--', '.')
   merge()
-  const feature = prepare(['minor'])
+  const feature = prepare('minor')
   assert.equal(feature.tag, 'v' + [major, minor + 1, 0].join('.'))
   publish(feature)
   merge()
-  const breaking = prepare(['minor', 'major'])
+  const breaking = prepare('major')
   assert.equal(breaking.tag, 'v' + (major + 1) + '.0.0')
   const history = json('plugins/git-dock/panel-versions.json')
   assert.ok(history.includes(initial.tag.slice(1)) && history.includes(feature.tag.slice(1)))

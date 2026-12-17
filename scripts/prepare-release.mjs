@@ -4,27 +4,26 @@ import { fileURLToPath } from 'node:url'
 import { githubRepository, newer, stableVersion } from '../plugins/git-dock/versions.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const { GITHUB_EVENT_PATH, GITHUB_OUTPUT, GITHUB_REPOSITORY } = process.env
+const { GITHUB_OUTPUT, GITHUB_REF, GITHUB_REPOSITORY, GITHUB_SHA, RELEASE_BUMP } = process.env
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
 const sync = arg => execFileSync(process.execPath, ['scripts/version.mjs', arg], { cwd: root })
 const stable = 'refs/remotes/origin/stable'
 const history = 'plugins/git-dock/panel-versions.json'
 const readStable = path => JSON.parse(git('show', stable + ':' + path))
 
-function bump(base, labels) {
+function bump(base) {
   const [major, minor, patch] = base.split('.').map(Number)
-  if (labels.has('major')) return [major + 1, 0, 0].join('.')
-  if (labels.has('minor')) return [major, minor + 1, 0].join('.')
+  if (RELEASE_BUMP === 'major') return [major + 1, 0, 0].join('.')
+  if (RELEASE_BUMP === 'minor') return [major, minor + 1, 0].join('.')
   return [major, minor, patch + 1].join('.')
 }
 
-function prepare({ action, pull_request: pr }) {
-  if (action !== 'closed' || pr?.merged !== true || pr.base.ref !== 'main') return
-  const labels = new Set(pr.labels.map(label => label.name.toLowerCase()))
-  if (labels.has('skip-release')) return
-
+function prepare() {
+  if (!['patch', 'minor', 'major'].includes(RELEASE_BUMP)) throw Error('Invalid release bump')
   const source = git('rev-parse', 'HEAD')
-  if (source !== pr.merge_commit_sha || !githubRepository.test(GITHUB_REPOSITORY)) throw Error('Unexpected release checkout')
+  if (GITHUB_REF !== 'refs/heads/main' || source !== GITHUB_SHA || !githubRepository.test(GITHUB_REPOSITORY)) {
+    throw Error('Unexpected release checkout')
+  }
   git('merge-base', '--is-ancestor', source, 'refs/remotes/origin/main')
   git('diff', '--quiet', 'HEAD', '--')
   sync('--check')
@@ -46,7 +45,7 @@ function prepare({ action, pull_request: pr }) {
   }
 
   const base = newer(previous?.version, pkg.version) ? previous.version : pkg.version
-  const version = retry ? previous.version : bump(base, labels)
+  const version = retry ? previous.version : bump(base)
   const tag = 'v' + version
   sync(version)
   // main stays protected. Carry the panel URIs from earlier release-only commits forward.
@@ -69,4 +68,4 @@ function prepare({ action, pull_request: pr }) {
   console.log('GitDock ' + tag + ' from ' + source)
 }
 
-prepare(JSON.parse(readFileSync(GITHUB_EVENT_PATH, 'utf8')))
+prepare()
