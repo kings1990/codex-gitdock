@@ -8,6 +8,7 @@ try {
   } else {
     console.log(current ? 'Updated GitDock ' + current + ' -> ' + installed : 'Installed GitDock ' + installed)
     console.log('Open a new local Codex session and select Side panel > + > GitDock.')
+    console.log(current ? 'If the old version still appears, restart Codex.' : 'If GitDock is missing, restart Codex.')
   }
 } catch (err) {
   console.error('GitDock: ' + err.message)

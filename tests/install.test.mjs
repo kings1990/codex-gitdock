@@ -62,7 +62,12 @@ test('Handle installer paths with spaces from another directory and propagate re
       })
       assert.ifError(child.error)
       assert.equal(child.status !== 0, !!step, child.stderr || child.stdout)
-      if (!step) assert.match(child.stdout, /Installed\. Open a new local Codex session and select Side panel > \+ > GitDock\./)
+      if (step) {
+        assert.doesNotMatch(child.stdout, /restart Codex/)
+      } else {
+        assert.match(child.stdout, /Installed\. Open a new local Codex session and select Side panel > \+ > GitDock\./)
+        assert.match(child.stdout, /missing.*restart Codex/)
+      }
       const expected = ['plugin marketplace add .']
       if (step !== 'marketplace') expected.push('plugin add git-dock@git-dock-local')
       assert.deepEqual(readFileSync(calls, 'utf8').trim().split(/\r?\n/), expected)

@@ -29,11 +29,22 @@
 
 **Requirements:** Node.js 20+, npm, Git 2.37+ (Git for Windows on Windows), a Codex CLI with Git marketplace support, and a Codex desktop client with MCP App tabs.
 
+**npx (recommended)**
+
 ```sh
 npx github:kings1990/codex-gitdock
 ```
 
-[Manual installation](./docs/features.md#manual-installation) · [Offline installation (ZIP)](./docs/features.md#offline-installation)
+**Or install manually with the Codex CLI:**
+
+```sh
+codex plugin marketplace add kings1990/codex-gitdock --ref stable
+codex plugin add git-dock@git-dock
+```
+
+Start a new Codex session. If GitDock is missing, restart Codex.
+
+[Offline installation (ZIP)](./docs/features.md#offline-installation)
 
 ## Update the plugin
 

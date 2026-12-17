@@ -10,6 +10,7 @@ call npm.cmd run install:codex
 set "result=%errorlevel%"
 if "%result%"=="0" (
   echo Installed. Open a new local Codex session and select Side panel ^> + ^> GitDock.
+  echo If GitDock is missing or still shows the old version, restart Codex.
 ) else (
   echo Installation failed. Check Node.js, npm, Git and the Codex CLI on PATH.
 )

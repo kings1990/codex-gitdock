@@ -46,5 +46,5 @@ test('Keep background notifications silent, render notes as text and require an 
   await tick()
   assert.deepEqual(calls.at(-1), { action: 'install', version: '1.2.0' })
   assert.ok($('installPlugin').hidden)
-  assert.match($('pluginStatus').textContent, /新会话/)
+  assert.match($('pluginStatus').textContent, /v1\.2\.0.*新会话.*仍显示旧版.*重启 Codex/)
 })

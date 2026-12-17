@@ -21,7 +21,7 @@ export function createUpdates(request, busy, notify) {
     if (pending === 'check' || pending === 'auto') return t('正在检查更新…')
     if (error) return t(errors[error])
     if (info.local) return t('本地安装：请用新版 ZIP 更新原目录，再运行以下命令。')
-    if (info.installed) return t('已安装 v{0}，请在新会话中打开 GitDock。', info.installed)
+    if (info.installed) return t('已安装 v{0}，请在新会话中打开 GitDock。若仍显示旧版，请重启 Codex。', info.installed)
     if (info.available) return t(info.skipped ? '已跳过 v{0}' : '发现新版本 v{0}', info.latest)
     return info.checkedAt ? t('已是最新稳定版。') : t('仅在点击「立即更新」后安装。')
   }

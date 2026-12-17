@@ -29,11 +29,22 @@
 
 **环境要求：** Node.js 20+、npm、Git 2.37+（Windows 请使用 Git for Windows）、支持 Git 插件市场的 Codex CLI 和支持 MCP App 标签页的 Codex 桌面客户端。
 
+**npx（推荐）**
+
 ```sh
 npx github:kings1990/codex-gitdock
 ```
 
-[手动安装](./docs/features.zh-CN.md#手动安装) · [离线安装（ZIP）](./docs/features.zh-CN.md#离线安装)
+**或使用 Codex CLI 手动安装：**
+
+```sh
+codex plugin marketplace add kings1990/codex-gitdock --ref stable
+codex plugin add git-dock@git-dock
+```
+
+安装后，请新建 Codex 会话。若找不到 GitDock，请重启 Codex。
+
+[离线安装（ZIP）](./docs/features.zh-CN.md#离线安装)
 
 ## 更新插件
 

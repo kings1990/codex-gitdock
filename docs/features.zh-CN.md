@@ -58,6 +58,8 @@
 
 ## 安装与维护
 
+安装或更新后，请新建 Codex 会话。若找不到 GitDock 或仍显示旧版，请重启 Codex。
+
 ### 手动安装
 
 ```sh
@@ -71,7 +73,7 @@ codex plugin add git-dock@git-dock
 
 ### 更新与卸载
 
-GitHub 版按 [README 更新](../README.zh-CN.md#更新插件)。离线版在原目录替换插件文件后，运行 `codex plugin add git-dock@git-dock-local`。更新后新建 Codex 会话。
+GitHub 版按 [README 更新](../README.zh-CN.md#更新插件)。离线版在原目录替换插件文件后，运行 `codex plugin add git-dock@git-dock-local`。
 
 卸载 GitHub 版请运行以下命令。离线版将两处市场名 `git-dock` 改为 `git-dock-local`，保留 `@` 前的插件名。
 

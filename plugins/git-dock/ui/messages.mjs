@@ -17,7 +17,7 @@ export const messages = {
   '发现新版本 v{0}': 'New version: v{0}',
   '已跳过 v{0}': 'Skipped v{0}',
   '已是最新稳定版。': 'GitDock is up to date.',
-  '已安装 v{0}，请在新会话中打开 GitDock。': 'Installed v{0}. Open GitDock in a new session.',
+  '已安装 v{0}，请在新会话中打开 GitDock。若仍显示旧版，请重启 Codex。': 'Installed v{0}. Open GitDock in a new session. If the old version still appears, restart Codex.',
   '暂时无法检查更新，请稍后重试。': 'Could not check for updates. Try again later.',
   '发布版本已变化或尚未同步，请重新检查。': 'The release changed or is not yet synced. Check again.',
   '请确认 Codex CLI 可用，且已从此仓库的 stable 分支安装并启用 GitDock。': 'Check that the Codex CLI is available and GitDock is installed and enabled from this repository’s stable branch.',

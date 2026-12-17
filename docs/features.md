@@ -58,6 +58,8 @@ While a commit, update, or push runs, you can review diffs, draft a message, or 
 
 ## Installation and maintenance
 
+After installing or updating, start a new Codex session. If GitDock is missing or still shows the old version, restart Codex.
+
 ### Manual installation
 
 ```sh
@@ -71,7 +73,7 @@ Extract the entire ZIP, including hidden files. From the `install/` folder, run 
 
 ### Update or uninstall
 
-For the GitHub edition, follow the [update instructions](../README.md#update-the-plugin). For the offline edition, replace the files in the original folder and run `codex plugin add git-dock@git-dock-local`. Start a new Codex session after updating.
+For the GitHub edition, follow the [update instructions](../README.md#update-the-plugin). For the offline edition, replace the files in the original folder and run `codex plugin add git-dock@git-dock-local`.
 
 To uninstall the GitHub edition, run the commands below. For the offline edition, replace the marketplace name with `git-dock-local` in both commands, leaving the plugin name before `@` unchanged.
 
