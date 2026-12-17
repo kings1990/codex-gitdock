@@ -11,7 +11,7 @@
       ],
       "args": [
         "-e",
-        "const path = require('node:path'); const home = process.env.CODEX_HOME || path.join(require('node:os').homedir(), '.codex'); if (!path.isAbsolute(home)) throw Error('CODEX_HOME must be absolute'); import(require('node:url').pathToFileURL(path.join(home, 'plugins/cache/git-dock/git-dock/0.5.0/mcp.mjs')))"
+        "const path = require('node:path'); const home = process.env.CODEX_HOME || path.join(require('node:os').homedir(), '.codex'); if (!path.isAbsolute(home)) throw Error('CODEX_HOME must be absolute'); import(require('node:url').pathToFileURL(path.join(home, 'plugins/cache/git-dock/git-dock/0.6.0/mcp.mjs')))"
       ]
     }
   }

@@ -2337,4 +2337,11 @@ systemLight?.addEventListener?.('change', () => setTheme())
 setTheme()
 const language = initLanguage(changeLanguage)
 const { request, reconnect, openLink } = connect(language.setHostLocale, setTheme)
+$('githubLink').onclick = async event => {
+  const { href } = event.currentTarget
+  const opening = openLink(href)
+  if (!opening) return
+  event.preventDefault()
+  if (!await opening) notify(['无法打开链接，请手动访问：', href], true)
+}
 refresh()
