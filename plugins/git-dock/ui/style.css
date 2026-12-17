@@ -49,7 +49,7 @@ button {
   min-height: 30px; padding: 4px 9px; white-space: nowrap;
 }
 summary:hover, .file-row:hover { background: var(--hover); }
-button:focus-visible, input[type=checkbox]:focus-visible, summary:focus-visible, .code[tabindex]:focus-visible {
+button:focus-visible, #githubLink:focus-visible, input[type=checkbox]:focus-visible, summary:focus-visible, .code[tabindex]:focus-visible {
   outline: 2px solid var(--blue); outline-offset: -2px;
 }
 button[data-tip] { min-width: 32px; padding-inline: 6px; flex-shrink: 0; color: var(--icon); }
@@ -720,7 +720,9 @@ dialog:has(.ref-tree) { width: min(570px, 94vw); }
   nav, .actions { grid-column: 1 / -1; }
   nav button, .actions button { flex: 1; }
 }
-footer button[data-tip] { min-height: 22px; min-width: 23px; padding: 1px; }
+footer button[data-tip], #githubLink { min-height: 22px; min-width: 23px; padding: 1px; }
+#githubLink { display: grid; place-items: center; flex: none; border-radius: 6px; color: var(--icon); }
+#githubLink:hover { background: var(--hover); }
 footer button[data-tip] > .icon { width: 15px; height: 15px; }
 #settingsDialog {
   width: min(630px, 95vw); max-height: 94dvh; padding: 0; overflow: auto;

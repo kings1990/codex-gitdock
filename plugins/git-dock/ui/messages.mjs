@@ -1,6 +1,8 @@
 export const locales = { 'zh-CN': '简体中文', en: 'English' }
 
 export const messages = {
+  '在 GitHub 上为 GitDock 加星': 'Star GitDock on GitHub',
+  '无法打开链接，请手动访问：': 'Could not open the link. Visit:',
   '关于与更新': 'About & updates',
   '无法读写偏好设置，重启后可能无法恢复。请检查 ~/.config/git-dock/preferences.json。': 'Preferences unavailable. Settings may not survive a restart. Check ~/.config/git-dock/preferences.json.',
   'GitDock 有新版本': 'GitDock update available',
