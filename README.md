@@ -1,34 +1,16 @@
 **English** · [简体中文](./README.zh-CN.md)
 
-<p align="center">
-  <img src="./plugins/git-dock/ui/mark.svg" width="72" height="72" alt="Git">
-</p>
+![Git](./plugins/git-dock/ui/mark.svg)
 
-<h1 align="center">Codex GitDock</h1>
+# Codex GitDock
 
-<p align="center">Review diffs, split commits by line, and preview pushes in the Codex side panel.</p>
+![Windows, macOS, Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-366bdd?style=flat-square) ![Node.js 20+](https://img.shields.io/badge/Node.js-20%2B-328353?style=flat-square) ![Git 2.37+](https://img.shields.io/badge/Git-2.37%2B-e44c30?style=flat-square) [![MIT License](https://img.shields.io/badge/License-MIT-366bdd?style=flat-square)](./LICENSE)
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-366bdd?style=flat-square" alt="Windows, macOS, Linux">
-  <img src="https://img.shields.io/badge/Node.js-20%2B-328353?style=flat-square" alt="Node.js 20+">
-  <img src="https://img.shields.io/badge/Git-2.37%2B-e44c30?style=flat-square" alt="Git 2.37+">
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-366bdd?style=flat-square" alt="MIT License"></a>
-</p>
+Review diffs, split commits by line, and preview pushes in the Codex side panel.
 
-<p align="center">
-  <a href="#install-the-plugin">Install the plugin</a> ·
-  <a href="#update-the-plugin">Update the plugin</a> ·
-  <a href="#open-gitdock">Open GitDock</a> ·
-  <a href="#features">Features</a> ·
-  <a href="./docs/features.md">User guide</a> ·
-  <a href="./docs/features.md#troubleshooting">Troubleshooting</a>
-</p>
+[Install the plugin](#install-the-plugin) · [Update the plugin](#update-the-plugin) · [Open GitDock](#open-gitdock) · [Features](#features) · [User guide](./docs/features.md) · [Troubleshooting](./docs/features.md#troubleshooting)
 
-<p align="center">
-  <a href="./screenshot/getstarted.mp4">
-    <img src="./screenshot/getstarted.gif" width="100%" alt="GitDock demo">
-  </a>
-</p>
+![GitDock demo](./screenshot/getstarted.gif)
 
 ## Install the plugin
 
