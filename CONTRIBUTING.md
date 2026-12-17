@@ -36,11 +36,18 @@ Priority: `skip-release` > `major` > `minor` > patch. Skipped changes are includ
 
 ## What happens after merge
 
-Only a merged PR into `main` can publish. Opening or updating a PR runs read-only checks. Closing without merging, direct pushes, tag pushes and merging into other branches do not publish.
+Opening or updating a PR runs read-only checks. Each push to `main` starts a lookup by commit SHA. Exactly one PR merged into `main` in this repository must match that SHA as its merge commit. Direct pushes without a matching PR do not publish.
+
+The workflow reads the PR labels once per run. Changing labels afterwards neither triggers a release nor changes the version for that run.
 
 **Actions → Publish GitDock** queues merges, checks out the exact merged commit, derives the next version from `stable` (initially from `package.json`), synchronizes versions and reruns tests. Only after success does it create a versioned source commit tagged `vX.Y.Z`, prepare a Release with generated notes, ZIP and SHA256, update `stable` and publish the Release. The tag commit is a child of the merged commit; the bot does not push version changes back to protected `main`. Use the tag or Release for the shipped version, not the development baseline on `main`.
 
-For a transient failure, fix permissions if needed and **Re-run all jobs** on the original run. Do not move a tag. A retry can resume a draft; it will not republish an older merge or overwrite a published Release.
+### Recovering a missed release
+
+- For the current tip of `main`, check the labels on its merged PR, then select **Actions → Publish GitDock → Run workflow** and choose `main`. Other branches and Git tags cannot publish manually.
+- To retry the original commit after fixing a failure, select **Re-run all jobs** on the original run. This uses the original workflow and commit. If GitHub blocked the old workflow by event policy, use the manual option above instead.
+
+Manual runs and full reruns read the PR labels again. If a version tag or draft already exists, keep the PR labels unchanged and do not move the tag. A retry can resume a draft without overwriting a published Release or bumping an already released commit again.
 
 ## Repository setup (maintainers)
 
