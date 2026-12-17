@@ -770,7 +770,19 @@ footer button[data-tip] > .icon { width: 15px; height: 15px; }
 #pluginStatus.error { color: var(--red); }
 #localUpdate { display: block; margin-top: 8px; user-select: all; }
 #pluginLog { margin-bottom: 14px; }
-#pluginNotes { white-space: pre-wrap; max-height: 24dvh; overflow: auto; padding: 8px; user-select: text; }
+#pluginNotes {
+  max-height: 24dvh; margin-top: 4px; padding: 10px 12px; user-select: text; line-height: 1.6;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+}
+#pluginNotes > * { margin: 0; }
+#pluginNotes > * + * { margin-top: 8px; }
+#pluginNotes h3 { font-size: 14px; font-weight: 600; }
+#pluginNotes :is(ul, ol) { padding-inline-start: 1.4em; }
+#pluginNotes li + li { margin-top: 6px; }
+#pluginNotes li::marker { color: var(--muted); }
+#pluginNotes code { padding: 1px 4px; background: var(--raised); border-radius: 4px; }
+#pluginNotes a { color: var(--blue); text-decoration: none; }
+#pluginNotes a:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 2px; }
 #checkedPlugin { margin: 5px 0 16px; }
 #updateDialog .dialog-actions { gap: 6px; }
 #checkPlugin { margin-right: auto; }

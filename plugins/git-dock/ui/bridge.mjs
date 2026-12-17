@@ -6,7 +6,7 @@ export function connect(setHostLocale, setTheme) {
     if (context?.locale) setHostLocale(context.locale)
   }
   const host = window.parent
-  let origin = '*', seq = 0
+  let origin = '*', seq = 0, openLinks = false
   const pending = new Map()
   let session = new Promise((resolve, reject) => {
     const timer = setTimeout(() => finish(null, '未收到 Codex 面板授权，请重新打开标签页。'), 30000)
@@ -38,6 +38,7 @@ export function connect(setHostLocale, setTheme) {
     rpc('ui/initialize', {
       protocolVersion: '2026-01-26', appInfo: { name: 'GitDock', version: '0.0.1' }, appCapabilities: {}
     }).then(result => {
+      openLinks = !!result?.hostCapabilities?.openLinks
       applyContext(result?.hostContext)
       send({ method: 'ui/notifications/initialized', params: {} })
     }).catch(err => finish(null, err.message))
@@ -93,5 +94,9 @@ export function connect(setHostLocale, setTheme) {
     return next
   }
 
-  return { request, reconnect }
+  function openLink(url) {
+    if (openLinks) return rpc('ui/open-link', { url }).then(result => !result?.isError, () => false)
+  }
+
+  return { request, reconnect, openLink }
 }

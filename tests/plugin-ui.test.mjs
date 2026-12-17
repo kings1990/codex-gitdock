@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom'
 import { panelResource, resource } from '../plugins/git-dock/panel.mjs'
 import { createUpdates } from '../plugins/git-dock/ui/updates.mjs'
 
-test('Keep background notifications silent, render notes as text and require an idle panel and confirmation to install', async t => {
+test('Keep background notifications silent, escape release HTML and require an idle panel and confirmation to install', async t => {
   const { window } = new JSDOM((await panelResource(resource.uri)).text)
   const { document } = window
   Object.assign(globalThis, { document, window })
@@ -17,7 +17,7 @@ test('Keep background notifications silent, render notes as text and require an 
   let busy = true
   const calls = []
   const info = { repository: 'example/codex-gitdock', current: '1.0.0', latest: '1.2.0',
-    available: true, notes: '<img src=x>', auto: true }
+    available: true, notes: '<img src=x onerror=alert(1)> [bad](javascript:alert(1)) name@example.com', auto: true }
   const request = async (op, args) => {
     assert.equal(op, 'pluginUpdate')
     calls.push(args)
@@ -33,7 +33,7 @@ test('Keep background notifications silent, render notes as text and require an 
   assert.ok($('pluginUpdates').classList.contains('available'))
   $('pluginUpdates').click()
   assert.equal($('pluginNotes').textContent, info.notes)
-  assert.equal($('pluginNotes').children.length, 0)
+  assert.equal($('pluginNotes').querySelector('img, a, script'), null)
   $('installPlugin').click()
   assert.equal(calls.length, 1)
   $('skipPlugin').click()
