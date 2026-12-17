@@ -1,6 +1,6 @@
 {
   "name": "git-dock",
-  "version": "0.0.1",
+  "version": "0.5.0",
   "license": "MIT",
   "description": "Visual Git workspace for Codex",
   "keywords": ["git", "commit", "diff", "branch", "push", "log"],
