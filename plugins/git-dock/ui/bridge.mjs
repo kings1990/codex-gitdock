@@ -36,7 +36,7 @@ export function connect(setHostLocale, setTheme) {
     })
 
     rpc('ui/initialize', {
-      protocolVersion: '2026-01-26', appInfo: { name: 'GitDock', version: '0.0.1' }, appCapabilities: {}
+      protocolVersion: '2026-01-26', appInfo: { name: 'GitDock', version: '0.6.0' }, appCapabilities: {}
     }).then(result => {
       openLinks = !!result?.hostCapabilities?.openLinks
       applyContext(result?.hostContext)
