@@ -63,17 +63,33 @@ function lineChunk(a, b, range) {
   const fromA = a.line(left + 1).from, fromB = b.line(right + 1).from
   const toA = removed ? a.line(left + removed).to + 1 : fromA
   const toB = added ? b.line(right + added).to + 1 : fromB
-  const inline = []
+  let edits = [], skipped = false
   // Character alignment may emphasize text within a pair, never move the block boundary.
   for (let i = 1; i <= Math.min(removed, added, 200); i++) {
     const old = a.line(left + i), next = b.line(right + i)
-    if (old.length + next.length > 4096) continue
+    if (old.length + next.length > 4096) {
+      skipped = true
+      continue
+    }
     const x = old.from - fromA, y = next.from - fromB
     for (const change of codeMirror.diff(old.text, next.text, { scanLimit: 100 })) {
-      inline.push(new codeMirror.Change(x + change.fromA, x + change.toA, y + change.fromB, y + change.toB))
+      edits.push(new codeMirror.Change(x + change.fromA, x + change.toA, y + change.fromB, y + change.toB))
     }
   }
-  return Object.assign(new codeMirror.Chunk(inline, fromA, toA, fromB, toB, precise), range)
+  // @codemirror/merge counts an empty side as one line. Without explicit edits it can hide
+  // a whole deletion, a skipped long line or a change to the final newline.
+  let inline = false
+  if (removed < 10 && removed === Math.max(added, 1)) {
+    const length = toA - fromA - 1
+    if (skipped || !edits.length) {
+      edits = [new codeMirror.Change(0, length, 0, added ? toB - fromB - 1 : 0)]
+    } else {
+      // Match the merge view's unchanged-text threshold for the original-number gutter.
+      const deleted = edits.reduce((n, change) => n + change.toA - change.fromA, 0)
+      inline = length - deleted > 2 * removed
+    }
+  }
+  return Object.assign(new codeMirror.Chunk(edits, fromA, toA, fromB, toB, precise), range, { inline })
 }
 
 export function createEditorDiff(saved, changes) {

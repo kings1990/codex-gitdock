@@ -411,7 +411,8 @@ main:has(.maximized) > :is(aside, .splitter),
 }
 .change-check:hover { background: var(--hover); }
 .line.included .num:has(+ .change-check, + .source) { box-shadow: inset -2px 0 var(--blue); }
-.add .inline-change { background: #36ae7645; }
+.add .inline-change, .inline-edit .inline-change { background: #36ae7645; }
+.inline-edit .inline-change { color: var(--green); }
 .remove .inline-change { background: #ff657b42; }
 .inline-change { border-radius: 2px; }
 .unified, .column { min-width: 100%; width: max-content; }
@@ -769,6 +770,8 @@ dialog[open]:has(.push-page) {
   inset: 0; margin: auto; padding: 14px 16px;
 }
 dialog:has(.push-page) #body { max-height: none; margin-block: 10px 12px; }
+dialog:has(.push-page) #ok { font-weight: 550; }
+#dismissPush { margin-right: auto; }
 .push-page { --review-height: clamp(205px, 44dvh, 490px); }
 .push-page .tool-fields { gap: 6px; flex-wrap: nowrap; }
 .push-page #pushRemote { max-width: 30%; color: var(--blue); }
@@ -782,16 +785,12 @@ dialog:has(.push-page) #body { max-height: none; margin-block: 10px 12px; }
 .push-suggestions [aria-selected=true] { background: var(--active); }
 .push-suggestions [role=option]:hover { background: var(--raised); }
 .push-suggestions mark { background: none; color: var(--blue); }
-.push-page:has(.push-suggestions:not([hidden])) .push-preview { min-height: var(--review-height); }
-.push-page > details > summary { padding: 2px; }
-.push-page .target { white-space: nowrap; }
-.push-page > details[open] > summary .truncate { white-space: normal; }
 .push-page p { margin: 4px 0; }
-.push-page > p:last-child { margin: 8px 0 0; }
+.push-preview { display: flex; flex-direction: column; height: var(--review-height); margin-top: 10px; }
 .push-preview > .row { flex-wrap: wrap; }
 .push-review {
   display: grid; grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
-  grid-template-rows: minmax(0, 1fr); height: var(--review-height);
+  grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0;
   border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--bg);
 }
 .push-commits, .push-files, .push-diff, .push-content { min-width: 0; display: flex; flex-direction: column; }

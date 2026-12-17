@@ -400,20 +400,16 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
     const state = getState()
     const source = chosen ? { ref: chosen.ref, oid: chosen.oid } : {}
     const s = chosen ? { ...state, ...chosen.pushDefaults, branch: chosen.name, head: chosen.oid,
-      upstream: chosen.upstream.replace(/^refs\/(heads|remotes)\//, ''),
       gone: !!chosen.upstream && !state.refs.some(r => r.ref === chosen.upstream) } : state
     const remote = previous?.remote ?? s.pushRemote
-    const destination = s.remotes.find(r => r.name === remote)
+    const hasRemote = s.remotes.some(r => r.name === remote)
     const label = el('code', 'truncate', remote || '—')
     label.id = 'pushRemote'
     label.title = t('推送远端') + ' · ' + label.textContent
     const target = field('pushTarget', t('目标分支'))
     target.value = previous?.target ?? s.pushTarget
-    target.disabled = !destination
-    const address = el('code', 'hint truncate')
-    address.title = address.textContent = destination?.target || t('未找到可推送的远端')
-    const route = el('span', 'target truncate')
-    const preview = el('div', 'push-preview')
+    target.disabled = !hasRemote
+    const preview = el('div', 'push-preview scroll')
     let plan, timer, seq = 0
     const box = page(t('推送分支'), t('确认推送'), () => perform('push', plan, '正在推送至 {0}…'))
     box.classList.add('push-page')
@@ -462,8 +458,8 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
         if (!result.base) preview.append(note(t('远端不存在该分支，将新建分支。下方列出完整可达历史。'), 'caution'))
         if (!result.commits.length) preview.append(note(t('没有待推送的提交')))
         else {
-          preview.append(pushReview(api, result, route.textContent, s.name, rangeHistory))
-          route.hidden = true
+          const route = s.branch + ' → ' + remote + '/' + branch
+          preview.append(pushReview(api, result, route, s.name, rangeHistory))
         }
         $('ok').disabled = !ready
       } catch (err) {
@@ -482,27 +478,20 @@ export function createTools({ api, perform, modal, getState, selectedFiles, matc
       plan = null
       $('ok').disabled = true
       preview.replaceChildren()
-      route.hidden = false
-      route.title = route.textContent = s.branch + ' → ' + label.textContent + '/' + target.value.trim()
-      if (!destination || !target.value.trim() || composing) return
+      if (!hasRemote || !target.value.trim() || composing) return
       if (typing) timer = window.setTimeout(() => inspect(token), 300)
       else inspect(token, cached)
     }
     const fields = el('div', 'row tool-fields')
     fields.append(icon('branch'), label, el('span', 'hint', ':'), pushTargetField(target, s.refs, remote, reset))
-    const info = el('details')
-    const heading = el('summary')
-    heading.append(icon('right'), route, address)
-    info.append(heading, note(context(s)), note(s.upstream
-      ? t('拉取上游：{0}。推送目标可单独选择。', s.upstream) : t('首次推送将建立上游跟踪关系。')))
-    info.append(action('dismissPush', t('放弃预览'), () => {
+    box.append(fields)
+    if (!hasRemote) box.append(note(t('请在 Git 中设置 branch.{0}.pushRemote 后刷新。', s.branch), 'caution'))
+    if (s.gone) box.append(note(t('上游引用缺失，请先抓取核对。'), 'caution'))
+    box.append(preview)
+    $('back').before(action('dismissPush', t('放弃预览'), () => {
       rememberPush(state, null)
       $('dialog').close()
     }, 'close'))
-    box.append(fields, info)
-    if (!destination) box.append(note(t('请在 Git 中设置 branch.{0}.pushRemote 后刷新。', s.branch), 'caution'))
-    if (s.gone) box.append(note(t('上游引用缺失，请先抓取核对。'), 'caution'))
-    box.append(preview, note(t('将推送该分支所有未同步的提交，不包含工作区变更。')))
     reset({ cached: previous?.promise || previous?.error ? previous : null })
   }
 

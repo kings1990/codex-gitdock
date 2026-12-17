@@ -471,7 +471,7 @@ export function bindChangeChecks(content, sources, changes, bar, onChange) {
       const checked = rows ? rows.has(group[0].row) : !!file
       checks[i].checked = checked
       if (checked) n++
-      for (const line of group) sources.get(line)[0].parentElement.classList.toggle('included', checked)
+      for (const line of group) sources.get(line)?.[0].parentElement.classList.toggle('included', checked)
     })
     count.textContent = t('已选 {0} / {1} 处', n, changes.length)
   }
@@ -585,7 +585,17 @@ export function codeView(lines, split, hunkAction) {
   }
   for (const [left, right] of pairs) {
     if (left?.type === 'remove' && right?.type === 'add' && left.text.length + right.text.length <= 4096) {
-      emphasizePair(sources.get(left)[0], sources.get(right)[0])
+      const before = sources.get(left)[0], after = sources.get(right)[0]
+      emphasizePair(before, after)
+      // Keep both Git rows for selection, but index only the visible row for search.
+      if (!split && right.row === left.row + 1 && left.text.length > 2 &&
+          !before.childElementCount && after.childElementCount) {
+        before.parentElement.remove()
+        sources.delete(left)
+        const row = after.parentElement
+        row.classList.replace('add', 'inline-edit')
+        row.firstChild.textContent = left.left
+      }
     }
   }
   return { content, sources, hunks }

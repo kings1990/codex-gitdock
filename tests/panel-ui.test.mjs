@@ -740,7 +740,9 @@ test('Complete push targets on the configured remote and auto-preview only the l
   assert.ok($('ok').disabled && !$('retryPush'))
   assert.equal($('pushRemote').textContent, 'fork')
   assert.ok(!$('pushRemote').matches('select, input, button'))
-  assert.match($('body').textContent, /\/fork\.git/)
+  assert.doesNotMatch($('body').textContent, /\/fork\.git|\/sample|首次推送将建立|将推送该分支/)
+  assert.equal($('body').querySelector('.push-page > details'), null)
+  assert.ok($('dismissPush').closest('.dialog-actions'))
   const target = $('pushTarget')
   const key = key => target.dispatchEvent(new w.KeyboardEvent('keydown', { key, bubbles: true }))
   const options = () => [...$('body').querySelectorAll('[role=option]')]
@@ -777,7 +779,16 @@ test('Complete push targets on the configured remote and auto-preview only the l
   assert.equal($('push').dataset.state, 'ready')
   assert.ok($('body').querySelector('.push-route').textContent.includes('fork/' + second))
 
-  $('pushTarget').focus()
+  target.focus()
+  const preview = $('body').querySelector('.push-preview')
+  const height = w.getComputedStyle(preview).height
+  const confirmWeight = w.getComputedStyle($('ok')).fontWeight
+  assert.ok(height && height !== 'auto')
+  type('')
+  assert.ok($('ok').disabled && !preview.childElementCount)
+  assert.equal(target.getAttribute('aria-expanded'), 'false')
+  assert.equal(w.getComputedStyle(preview).height, height)
+  assert.equal(w.getComputedStyle($('ok')).fontWeight, confirmWeight)
   type('feature')
   assert.ok($('ok').disabled && !$('body').querySelector('.push-review'))
   assert.equal(options().length, 2)
@@ -888,6 +899,7 @@ test('Reopen a rejected push from the toolbar and require a new review after upd
   assert.match($('body').textContent, /non-fast-forward/)
   $('retryUpdate').click()
   assert.ok($('updateMode'))
+  assert.equal($('dismissPush'), null)
   assert.equal(revision, 1)
   $('ok').click()
   await wait(() => status() === 'ready' && $('dialog').open && !$('ok').disabled)

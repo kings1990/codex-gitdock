@@ -4,6 +4,11 @@ import { el, button, toolButton, setTip, syncColumns } from './view.mjs'
 import { t } from './i18n.mjs'
 
 const cm = codeMirror
+const inlineTheme = cm.EditorView.theme({
+  '.cm-inlineChangedLine': { backgroundColor: 'transparent' },
+  '.cm-inlineChangedLine .cm-changedText': { color: 'var(--green)', background: '#36ae7645' },
+  '.cm-inlineChangedLine .cm-deletedText': { color: 'var(--red)', background: '#ff657b42' }
+})
 const parsers = {
   xml: cm.xml, html: cm.html, htm: cm.html, svg: cm.xml, vue: cm.html,
   js: cm.javascript, jsx: cm.javascript, mjs: cm.javascript, cjs: cm.javascript,
@@ -63,13 +68,14 @@ function originalNumbers() {
     lineMarker(view, line) {
       const { chunks } = cm.getChunks(view.state)
       const chunk = chunks.findLast(c => c.fromB <= line.from)
-      if (chunk && line.from < chunk.toB) return new EditorMarker('')
+      if (chunk && !chunk.inline && line.from < chunk.toB) return new EditorMarker('')
       const delta = chunk ? chunk.left + chunk.removed - chunk.right - chunk.added : 0
       return new EditorMarker(String(view.state.doc.lineAt(line.from).number + delta))
     },
     widgetMarker(view, widget, block) {
       const chunk = cm.getChunks(view.state).chunks.find(c => c.fromB === block.from)
-      if (chunk?.removed) return new EditorMarker(Array.from({ length: chunk.removed }, (_, i) => chunk.left + i + 1).join('\n'))
+      if (!chunk?.removed || chunk.inline) return
+      return new EditorMarker(Array.from({ length: chunk.removed }, (_, i) => chunk.left + i + 1).join('\n'))
     }
   })
 }
@@ -195,7 +201,9 @@ export function createFileEditor({ path, text, original, changes, checks, line, 
       view = instance.b
       syncColumns([instance.a.scrollDOM, instance.b.scrollDOM], () => sync && !wrap)
     } else {
-      working.extensions.push(cm.unifiedMergeView({ original: base, diffConfig, mergeControls: false }))
+      working.extensions.push(inlineTheme, cm.unifiedMergeView({
+        original: base, diffConfig, mergeControls: false, allowInlineDiffs: true
+      }))
       instance = view = new cm.EditorView({ ...working, parent: host })
     }
     counts(view.state)

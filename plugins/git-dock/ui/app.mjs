@@ -1687,6 +1687,7 @@ function modal(title, confirm, action, confirmClass = 'primary') {
     action?.()
   }
   $('body').replaceChildren()
+  $('dismissPush')?.remove()
   $('dialog').showModal()
   return $('body')
 }
