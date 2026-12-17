@@ -36,7 +36,7 @@ export function connect(setHostLocale, setTheme) {
     })
 
     rpc('ui/initialize', {
-      protocolVersion: '2026-01-26', appInfo: { name: 'GitDock', version: '0.3.0' }, appCapabilities: {}
+      protocolVersion: '2026-01-26', appInfo: { name: 'GitDock', version: '0.4.0' }, appCapabilities: {}
     }).then(result => {
       applyContext(result?.hostContext)
       send({ method: 'ui/notifications/initialized', params: {} })
